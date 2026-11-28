@@ -28,6 +28,7 @@ var Stasera = (function () {
   // Names that would hide Object's own (a value there makes String() or a lookup throw).
   var OWN = /^(toString|valueOf|hasOwnProperty|toLocaleString|isPrototypeOf|propertyIsEnumerable|constructor|__proto__|toJSON)$/;
 
+  var epoch = 0;   // counts links and unlinks: an answer asked with an earlier token is dropped
   var token = null, bound = null, data = EMPTY, at = 0, name = '', hello = null, askedFor = '', askedMe = false;
   try { bound = JSON.parse(localStorage.getItem(LINK)); } catch (e) {}
   try {
@@ -58,6 +59,9 @@ var Stasera = (function () {
   /** Saves a new token with the origin it belongs to; a new link starts an empty cache. */
   function keep(t, from) {
     token = t;
+    epoch++;
+    fetching = false;
+    askingMe = false;
     bound = {origin: from, id: Settings.mark()};
     data = EMPTY; at = 0; name = ''; hello = null;
     // In this order, a write that fails (a full localStorage) leaves no record, so the token stored is unused, never
@@ -77,7 +81,7 @@ var Stasera = (function () {
 
   /** One call to Stasera's API; done(status, json). Status 0: no connection. */
   function request(method, path, body, done) {
-    var x = new XMLHttpRequest(), over = false;
+    var x = new XMLHttpRequest(), over = false, mine = epoch, authed = !!token && path.indexOf('/tv/pair/') !== 0;
     try {
       // An address the browser can't parse, or a token outside Latin-1, throws here: no connection, not a crash.
       x.open(method, BASE + path, true);
@@ -94,7 +98,8 @@ var Stasera = (function () {
       over = true;
       var json = null;
       try { json = JSON.parse(x.responseText); } catch (e) {}
-      done(x.status, json);
+      if (authed && mine !== epoch) done(0, null);   // the token it was asked with is gone: not an answer for the new one
+      else done(x.status, json);
     };
     x.ontimeout = x.onerror = function () { if (!over) { over = true; done(0, null); } };
     try { x.send(body ? JSON.stringify(body) : null); } catch (e) { over = true; setTimeout(function () { done(0, null); }, 0); }
@@ -103,6 +108,9 @@ var Stasera = (function () {
   /** The token no longer works (unlinked on the phone, or the account is gone). */
   function forget() {
     token = null;
+    epoch++;
+    fetching = false;
+    askingMe = false;
     data = EMPTY;
     at = 0;
     name = '';
@@ -114,7 +122,7 @@ var Stasera = (function () {
 
   // MARK: - Linking
 
-  var pairing = null, pollTimer = 0;
+  var pairing = null, pollTimer = 0, linkSeq = 0;
 
   function stopPolling() {
     clearTimeout(pollTimer);
@@ -125,30 +133,32 @@ var Stasera = (function () {
   function link(deviceName, done) {
     stopPolling();
     pairing = null;
+    var seq = ++linkSeq;
     request('POST', '/tv/pair/start', {name: deviceName}, function (status, json) {
+      if (seq !== linkSeq) return;   // cancelled or asked again meanwhile
       if (status !== 200 || !json || !json.secret) { done(new Error(status === 429 ? 'busy' : 'offline')); return; }
       pairing = json;
       done(null);
       changed();
-      poll();
+      poll(json);
     });
   }
 
-  function poll() {
+  function poll(p) {
     pollTimer = setTimeout(function () {
-      if (!pairing) return;
-      request('POST', '/tv/pair/poll', {secret: pairing.secret}, function (status, json) {
-        if (!pairing) return;
+      if (pairing !== p) return;
+      request('POST', '/tv/pair/poll', {secret: p.secret}, function (status, json) {
+        if (pairing !== p) return;   // another code, or none: this answer was for the one that asked
         if (status === 200 && json && json.status === 'approved' && json.token) {
           keep(json.token, HERE);   // the server this run talks to, not a new address waiting for the restart
           pairing = null;
           changed();
           refresh();
-        } else if (status === 410 || Date.now() > pairing.expiresAt) {
+        } else if (status === 410 || Date.now() > p.expiresAt) {
           pairing = null;   // expired: home.js offers a new code
           changed();
         } else {
-          poll();
+          poll(p);
         }
       });
     }, POLL);
@@ -157,6 +167,7 @@ var Stasera = (function () {
   function cancel() {
     stopPolling();
     pairing = null;
+    linkSeq++;
   }
 
   // MARK: - What it shows
@@ -277,8 +288,9 @@ var Stasera = (function () {
     if (!force && t - at < EVERY && t >= at && askedFor === h) return;
     if (!force && failedAt && t - failedAt < 60000) return;
     fetching = true;
-    var path = '/tv/home?today=' + today() + '&hour=' + new Date().getHours() + '&lang=' + lang();
+    var e = epoch, path = '/tv/home?today=' + today() + '&hour=' + new Date().getHours() + '&lang=' + lang();
     request('GET', path, null, function (status, json) {
+      if (e !== epoch) return;   // linked or unlinked meanwhile: the new link has its own refresh
       fetching = false;   // first, so a listener that throws can't leave it set
       if (status === 401) { forget(); return; }
       if (status !== 200 || !isObject(json)) { failedAt = Date.now(); return; }   // keep the last answer
@@ -299,7 +311,9 @@ var Stasera = (function () {
   function askMe() {
     if (askedMe || askingMe) return;
     askingMe = true;
+    var e = epoch;
     request('GET', '/tv/me', null, function (s2, me) {
+      if (e !== epoch) return;
       askingMe = false;
       if (s2 !== 200 || !me) return;
       askedMe = true;

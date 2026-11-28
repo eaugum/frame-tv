@@ -2916,6 +2916,7 @@
   function openPage(name, arg) {
     pageStack.push({spage: spage, row: st.row});
     spage = {name: name, arg: arg};
+    if (name === 'entities') haFailed = false;
     st.row = 0;
     renderSettings();
   }
@@ -3091,12 +3092,12 @@
     }
     rows.push({label: tr('Find a city…'), value: '›', step: function (d) {
       if (d < 0) return;
-      openTyping(tr('Find a city'), '', tr('A city or a town, then Done.'), function (text, finish) {
+      openTyping(tr('Find a city'), '', tr('A city or a town, then Done.'), function (text, finish, live) {
         if (text.length < 2) { finish(plural('plural|one:Type at least {n} letter.|other:Type at least {n} letters.', 2)); return; }
         findCities(text, function (list) {
           if (!list) finish(tr("Couldn't reach Open-Meteo."));
           else if (!list.length) finish(trf('Nothing found for “{query}”.', {query: text}));
-          else { finish(''); openPage('cities', list); }
+          else if (live()) { finish(''); openPage('cities', list); }
         });
       });
     }});
@@ -3235,8 +3236,9 @@
         secret(key) ? tr('Easier on the Mac: tools/setup.py.') : list ? tr('Separate them with commas.') :
           key === 'artUrl' ? tr('A new address needs the key again.') :
           ADDRESSES.indexOf(key) >= 0 ? tr('A new address needs the token again.') : '',
-        function (text, finish) {
+        function (text, finish, live) {
           checkSetting(key, text, c[2], function (why, value) {
+            if (!live()) return;   // Back meanwhile: what was typed isn't saved
             if (why) { finish(why); return; }
             Settings.set(key, list ? value.split(/\s*,\s*/).filter(function (x) { return !!x; }) : value);
             needsReload();
@@ -3279,14 +3281,15 @@
     });
   }
 
-  var haStates = null, haAsked = false;
+  var haStates = null, haAsked = false, haFailed = false;   // haFailed: HA didn't answer; asks again when the page is opened or HA is back
 
   /** The entities of a group's kinds, from HA; those chosen first, in their order. */
   PAGES.entities = function (g) {
     if (!haStates) {
+      if (haFailed) return [{label: tr("Couldn't reach Home Assistant."), value: '', dim: true, step: function () {}}];
       if (!haAsked) {
         haAsked = true;
-        HA.states(function (list) { haStates = list || []; haAsked = false; if (st.zone === Z.SETTINGS) renderSettings(); });
+        HA.states(function (list) { haStates = list; haAsked = false; haFailed = !list; if (st.zone === Z.SETTINGS) renderSettings(); });
       }
       return [{label: tr('Loading…'), value: '', dim: true, step: function () {}}];
     }
@@ -3417,7 +3420,7 @@
     return out;
   }
 
-  /** Opens the keyboard over Home Settings; done(text, finish) answers with finish('') to close or finish(why). */
+  /** Opens the keyboard over Home Settings; done(text, finish, live) answers with finish('') to close or finish(why); live() is false once Back closed it. */
   function openTyping(title, text, hint, done) {
     typ = {title: title, text: text, start: text, hint: hint, shift: false, key: 0, busy: false, error: '', done: done};
     setClass($('settings'), 'open', false);
@@ -3501,7 +3504,7 @@
       typ.busy = false;
       if (why) { typ.error = why; updateTyping(); }
       else closeTyping();
-    });
+    }, function () { return typ === mine; });   // still the keyboard that asked
   }
 
   function typeMove(dx, dy) {
@@ -3662,7 +3665,7 @@
     return svg;
   }
 
-  var linkError = '', linkFor = 'stasera';
+  var linkError = '', linkFor = 'stasera', linkAsking = false;
 
   function renderLink() {
     var box = $('link').firstChild;
@@ -3730,17 +3733,26 @@
 
   function newCode() {
     linkError = '';
+    linkAsking = true;
     if (linkFor === 'youtube') {
       YouTube.link(function (err) {
+        linkAsking = false;
         if (err) linkError = err.message === 'offline' ? tr("Couldn't reach Google.") : tr('Google turned down the sign-in. Check the OAuth client in config.properties.');
         if (st.zone === Z.LINK) renderLink();
       });
       return;
     }
     Stasera.link(Settings.get('staseraName') || 'The Frame', function (err) {
+      linkAsking = false;
       if (err) linkError = err.message === 'busy' ? tr('Stasera is busy. Try again in a minute.') : tr("Couldn't reach Stasera.");
       if (st.zone === Z.LINK) renderLink();
     });
+  }
+
+  /** The code on the open sheet ran out (or was turned down): ask for a new one, as the sheet says it is doing. */
+  function renewCode() {
+    var s = linkFor === 'youtube' ? YouTube : Stasera;
+    if (st.zone === Z.LINK && !linkAsking && !linkError && !s.linked() && !s.pairing()) newCode();
   }
 
   function openLink(which) {
@@ -3953,18 +3965,18 @@
       case Z.LINK:
         if (linkFor === 'youtube') {
           if (YouTube.linked()) {
+            closeSheets();   // first: with the sheet still open, the sign-out would ask for a new code
             YouTube.unlink();
             toast(tr('Signed out of YouTube.'));
-            closeSheets();
           } else if (!YouTube.pairing()) {
             newCode();
           }
           return;
         }
         if (Stasera.linked()) {
+          closeSheets();   // first: with the sheet still open, the unlink would ask for a new code
           Stasera.unlink();
-          toast(tr('Unlinked from Stasera.'));
-          closeSheets();
+          toast(tr('Unlinked on this TV. Remove it under Connections in Stasera too.'), 9000);
         } else if (!Stasera.pairing()) {
           newCode();
         }
@@ -4413,7 +4425,7 @@
       if (linked) renderSearch();
       renderTabs();   // the Stasera and Search tabs come and go with the link
     }
-    if (st.zone === Z.LINK && linkFor === 'stasera') renderLink();
+    if (st.zone === Z.LINK && linkFor === 'stasera') { renewCode(); renderLink(); }
     safely(renderClock);   // the greeting
     var key = staseraKey();
     if (key === lastStasera) return;
@@ -4446,10 +4458,16 @@
   });
 
   // HA's states come one by one; draw once they've settled.
-  var haTimer = 0;
+  var haTimer = 0, haWasOnline = false;
   HA.onChange(function () {
     safely(function () {
       if (!HA.enabled()) return;
+      var online = HA.status() === 'online';
+      if (haFailed && online && !haWasOnline) {   // back from offline: ask again; not on every state event
+        haFailed = false;
+        if (st.zone === Z.SETTINGS) renderSettings();
+      }
+      haWasOnline = online;
       clearTimeout(haTimer);
       haTimer = setTimeout(function () {
         safely(renderHA);
@@ -4491,7 +4509,7 @@
       if (linked && st.zone === Z.LINK && linkFor === 'youtube') { closeSheets(); toast(tr('Signed in to YouTube.')); }
       if (st.zone === Z.SETTINGS) renderSettings();
     }
-    if (st.zone === Z.LINK && linkFor === 'youtube') renderLink();
+    if (st.zone === Z.LINK && linkFor === 'youtube') { renewCode(); renderLink(); }
     if (st.zone === Z.SETTINGS) renderSettings();   // the playlists came
     var key = youtubeKey();
     if (key === lastYouTube) return;

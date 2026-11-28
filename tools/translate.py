@@ -322,6 +322,7 @@ def main():
                 if digest(k) in known and fits(k, en[k], known[digest(k)]):
                     cat[k] = known[digest(k)]
             ask = [k for k in todo if k not in cat or not fits(k, en[k], cat[k])]
+            save(lang, cat)   # what the cache gave stays, whatever a later call does
             for start in range(0, len(ask), 80):
                 chunk = ask[start:start + 80]
                 items = {str(i): (en[k], k.split("|", 1)[0] if "|" in k else "") for i, k in enumerate(chunk)}
@@ -330,6 +331,10 @@ def main():
                     if k and isinstance(text, str) and fits(k, en[k], text):
                         cat[k] = text
                         known[digest(k)] = text
+                # After every chunk: a later one that fails (a 429, a lost connection) doesn't lose this one.
+                save(lang, cat)
+                with open(CACHE, "w", encoding="utf-8") as f:
+                    json.dump(cache, f, ensure_ascii=False, indent=1, sort_keys=True)
             print(f"{lang}: {len(todo) - len(ask)} from the cache, {len(ask)} sent to {a.model}")
         if a.prune:
             for k in obsolete:
@@ -344,9 +349,6 @@ def main():
               + (f"  obsolete {len(obsolete)} (--prune)" if obsolete else ""))
         for k in (missing + broken)[:8]:
             print(f"         {k!r}")
-    if cache:
-        with open(CACHE, "w", encoding="utf-8") as f:
-            json.dump(cache, f, ensure_ascii=False, indent=1, sort_keys=True)
     return 1 if incomplete else 0
 
 

@@ -207,54 +207,57 @@ var GitHub = (function () {
   function refresh(force) {
     if (!ON || !(TOKEN || VERCEL) || busy) return;
     var t = Date.now();
-    if (!force && t - data.at < EVERY && t >= data.at) return;
-    if (!force && failedAt && t - failedAt < 5 * 60000 && t >= failedAt) return;
-    busy = true;
-    if (!TOKEN) {
-      // Vercel alone: just the deploys.
-      readDeploys(function (d) {
-        data = {repos: [], deploys: d || data.deploys, at: Date.now()};
-        busy = false;
-        save();
-        changed();
-      });
-      return;
+    if (!force) {
+      // A failed half asks again after 5 minutes (also when the other half did answer); otherwise every half hour.
+      if (failedAt) { if (t >= failedAt && t - failedAt < 5 * 60000) return; }
+      else if (t - data.at < EVERY && t >= data.at) return;
     }
+    busy = true;
+    // The two halves are asked side by side and each keeps its own result: repos (GitHub) and deploys (Vercel) stay
+    // null when their call failed, and then the old data stays.
+    var repos = null, deploys = null, pending = [], left = (TOKEN ? 1 : 0) + (VERCEL ? 1 : 0);
+    function settle() {
+      if (--left) return;
+      var ghOk = !TOKEN || repos !== null, vOk = !VERCEL || deploys !== null, now = Date.now();
+      // The time moves with the main half: GitHub's, or Vercel's when it is alone. The other half's failure only
+      // asks again sooner (failedAt).
+      data = {repos: TOKEN && repos ? repos : data.repos, deploys: deploys || data.deploys,
+        at: (TOKEN ? ghOk : vOk) ? now : data.at};
+      busy = false;
+      failedAt = ghOk && vOk ? 0 : now;
+      save();
+      changed();
+      if (ghOk) {
+        retries = 0;
+        if (pending.length) retry(pending);
+      }
+    }
+    if (VERCEL) readDeploys(function (d) { deploys = d; settle(); });
+    if (!TOKEN) return;
     gh('/user/repos?sort=pushed&per_page=30&affiliation=owner', function (status, list) {
       if (status !== 200 || !isList(list)) {
         if (status === 401) problem = 'token';
-        busy = false;
-        failedAt = Date.now();
-        changed();
+        settle();
         return;
       }
       problem = '';
       var old = {}, i;
       for (i = 0; i < data.repos.length; i++) old[data.repos[i].full] = data.repos[i];
-      var repos = pickRepos(list, Date.now()).map(function (r) {
+      var picked = pickRepos(list, Date.now()).map(function (r) {
         var o = old[r.full_name] || {};
         return {name: r.name, full: r.full_name, pushedAt: r.pushed_at, weeks: o.weeks || null, last: o.last || null,
           activityFor: o.activityFor || '', lastFor: o.lastFor || '', langs: o.langs || null, langsAt: o.langsAt || 0};
       });
       var now = Date.now();
-      var jobs = [], pending = [], deploys = data.deploys;
-      repos.forEach(function (r, n) {
+      var jobs = [];
+      picked.forEach(function (r, n) {
         if (r.activityFor !== r.pushedAt) {
           jobs.push(function (next) { readActivity(r, function (ok) { if (!ok) pending.push(r); next(); }); });
         }
         if (n < PROJECTS && r.lastFor !== r.pushedAt) jobs.push(function (next) { readLast(r, next); });
         if (!(now - r.langsAt < DAY && now >= r.langsAt)) jobs.push(function (next) { readLanguages(r, next); });
       });
-      if (VERCEL) jobs.push(function (next) { readDeploys(function (d) { if (d) deploys = d; next(); }); });
-      all(jobs, function () {
-        data = {repos: repos, deploys: deploys, at: Date.now()};
-        busy = false;
-        failedAt = 0;
-        save();
-        changed();
-        retries = 0;
-        if (pending.length) retry(pending);
-      });
+      all(jobs, function () { repos = picked; settle(); });
     });
   }
 

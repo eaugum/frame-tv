@@ -81,12 +81,13 @@ var HA = (function () {
 
   // MARK: - The connection
 
-  var ws = null, nextId = 1, pending = {}, retries = 0, retryTimer = 0, pingTimer = 0, pongTimer = 0, subs = {};
+  var ws = null, authed = false, nextId = 1, pending = {}, retries = 0, retryTimer = 0, pingTimer = 0, pongTimer = 0, subs = {};
 
   function wsUrl() { return URL.replace(/^http/, 'ws') + '/api/websocket'; }
 
+  /** Commands only go once HA has said auth_ok: its first message must be the auth one, or it answers auth_invalid. */
   function send(msg, done) {
-    if (!ws || ws.readyState !== 1) { if (done) done(false, {message: 'offline'}); return 0; }
+    if (!ws || !authed || ws.readyState !== 1) { if (done) done(false, {message: 'offline'}); return 0; }
     msg.id = nextId++;
     if (done) pending[msg.id] = done;
     try { ws.send(JSON.stringify(msg)); } catch (e) { delete pending[msg.id]; if (done) done(false, {message: String(e)}); }
@@ -121,6 +122,7 @@ var HA = (function () {
   function drop() {
     var s = ws;
     ws = null;
+    authed = false;
     clearInterval(pingTimer);
     clearTimeout(pongTimer);
     subs = {};
@@ -141,6 +143,7 @@ var HA = (function () {
       drop();
       setStatus('auth');
     } else if (m.type === 'auth_ok') {
+      authed = true;
       retries = 0;
       subscribe();
       if (!document.hidden) tell({state: 'home'});
@@ -287,7 +290,9 @@ var HA = (function () {
     },
     dims: dims,
     /** Every entity in HA, for Home Settings: done([{id, name}]) sorted by name, or done(null) without a connection. */
-    states: function (done) {
+    states: function (answer) {
+      // Always later, never inside the caller (a closed socket would answer at once).
+      function done(r) { setTimeout(function () { answer(r); }, 0); }
       function out(list) {
         var r = [];
         for (var i = 0; i < list.length; i++) {
