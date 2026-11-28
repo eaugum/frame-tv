@@ -238,6 +238,25 @@ def remove(sdb, path):
     print('%s is still on the TV, with the settings in it; the next install replaces it and tries again.' % path)
 
 
+def reconnect(old, ip, staged):
+    """A new connection to the TV after the old one failed, to the same TV or none: another device that answers
+    at the address gets nothing, not even the clean-up of what was staged."""
+    try:
+        old.sock.close()
+    except OSError:
+        pass
+    try:
+        new = Sdb(ip)
+        new.capabilities()
+    except OSError as e:
+        sys.exit('Stopped: couldn\'t connect to the TV again (%s).' % e)
+    if new.name != old.name:
+        staged.clear()
+        sys.exit('Stopped: the TV at this address now calls itself %s, not %s. Nothing more was sent.' %
+                 (new.name, old.name))
+    return new
+
+
 def this_computer(ip):
     """This computer's address on the TV's network (what Host PC IP must be)."""
     try:
@@ -301,13 +320,24 @@ def main():
 
         folder = caps.get('sdk_toolpath', '/home/owner/share/tmp/sdk_tools').rstrip('/') + '/'
         if not other and os.path.exists(TPK):
+            # Optional: Frame TV works without the service, so whatever goes wrong here is a warning, and the app
+            # still gets installed (an older TV may refuse it; so does one that holds it from another certificate).
             print('Installing the service ...')
             staged.append(folder + os.path.basename(TPK))
-            with open(TPK, 'rb') as f:
-                sdb.push(staged[-1], f.read())
-            out = sdb.shell('0 vd_appinstall %s %s' % (SERVICE, shlex.quote(staged[-1])), r'spend time', 120)
-            if not re.search(r'install completed', out):
-                sys.exit('The TV didn\'t install the service. It said:\n' + out.strip())
+            try:
+                with open(TPK, 'rb') as f:
+                    sdb.push(staged[-1], f.read())
+                out = sdb.shell('0 vd_appinstall %s %s' % (SERVICE, shlex.quote(staged[-1])), r'spend time', 120)
+                problem = None if re.search(r'install completed', out) else 'It said:\n' + out.strip()
+                if problem and 'different certificate' in out:
+                    problem += ('\nThe service on the TV came from another certificate. `install.py <ip> --uninstall` '
+                                'removes it (and the app, which the next run puts back).')
+            except OSError as e:
+                problem = str(e) or type(e).__name__
+                sdb = reconnect(sdb, ip, staged)   # the connection may be gone: the app needs a working one
+            if problem:
+                print('Warning: the TV didn\'t install the service, so its tab in Frame Art shows less. Going on '
+                      'with Frame TV.\n' + problem)
         remote = folder + os.path.basename(WGT)
         with open(WGT, 'rb') as f:
             data = f.read()

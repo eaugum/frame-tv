@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from xml.etree import ElementTree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
@@ -45,7 +46,21 @@ def tizen_cli():
     return shutil.which('tizen')
 
 
-def sign(profile, package=WGT):
+def author_certs(package):
+    """The certificates in a package's author-signature.xml (their text, in order); empty when it has none."""
+    try:
+        with zipfile.ZipFile(package) as z:
+            root = ElementTree.fromstring(z.read('author-signature.xml'))
+    except (OSError, KeyError, zipfile.BadZipFile, ElementTree.ParseError):
+        return []
+    return [''.join(e.text.split()) for e in root.iter() if e.tag.endswith('}X509Certificate') and e.text]
+
+
+def sign(profile, package, like=None, dest=None):
+    """Signs package with the profile, in a temporary folder; the result goes to dest (package itself when not given)
+    only when it carries both signatures and, with like, the same author certificate as that package. Tizen's own
+    tools exit 0 without re-signing when they can't, and the service comes out of dotnet signed with Samsung's public
+    test key, so having signatures isn't proof the profile was used (AUG-1793)."""
     cli = tizen_cli()
     if not cli:
         sys.exit('Signing needs Samsung\'s Tizen tools (tizen-studio/ in this folder, or Tizen Studio). Not found: set '
@@ -58,14 +73,20 @@ def sign(profile, package=WGT):
         made = [n for n in os.listdir(out) if n.endswith('.' + kind)]
         if run.returncode != 0 or not made:
             sys.exit('`tizen package` didn\'t sign it:\n' + (run.stdout + run.stderr).strip())
-        os.chmod(os.path.join(out, made[0]), 0o600)   # Frame TV's holds the tokens
-        shutil.move(os.path.join(out, made[0]), package)
+        signed = os.path.join(out, made[0])
+        with zipfile.ZipFile(signed) as z:
+            names = z.namelist()
+        if 'author-signature.xml' not in names or 'signature1.xml' not in names:
+            sys.exit('The package came back without its signatures.')
+        if like is not None:
+            mine = author_certs(like)
+            if not mine or author_certs(signed) != mine:
+                sys.exit('%s wasn\'t signed with the certificate of %s: `tizen package` kept another one. Nothing '
+                         'was put in place.' % (os.path.basename(package), os.path.basename(like)))
+        os.chmod(signed, 0o600)   # Frame TV's holds the tokens
+        shutil.move(signed, dest or package)
     finally:
         shutil.rmtree(out, ignore_errors=True)
-    with zipfile.ZipFile(package) as z:
-        names = z.namelist()
-    if 'author-signature.xml' not in names or 'signature1.xml' not in names:
-        sys.exit('The package came back without its signatures.')
 
 
 def dotnet():
@@ -79,10 +100,10 @@ def dotnet():
 
 def build_service(profile):
     """FrameTVService.tpk, signed like Frame TV; None when there's no .NET to build it with."""
+    if os.path.exists(TPK):   # an older one must not stay when this build can't make a new one
+        os.remove(TPK)
     cli = dotnet()
     if not cli:
-        if os.path.exists(TPK):
-            os.remove(TPK)
         return None
     work = tempfile.mkdtemp()
     try:
@@ -97,10 +118,9 @@ def build_service(profile):
                 if n.endswith('.tpk')] if run.returncode == 0 else []
         if not made:
             sys.exit('`dotnet build` didn\'t build the service:\n' + (run.stdout + run.stderr).strip()[-3000:])
-        shutil.move(made[0], TPK)
+        sign(profile, made[0], like=WGT, dest=TPK)   # in place only once it's ours
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    sign(profile, TPK)
     with open(os.path.join(ROOT, 'tizen', 'service', 'tizen-manifest.xml'), encoding='utf-8') as f:
         version = re.search(r'<manifest [^>]*?\sversion="([^"]+)"', f.read()).group(1)
     return version
@@ -120,7 +140,7 @@ def build(preview, config, profile, tokens=False):
         for path in sorted(app):
             z.writestr(path, app[path])
     if profile:
-        sign(profile)
+        sign(profile, WGT)
 
     if preview:
         shown = dict(app)

@@ -64,8 +64,7 @@ def main():
         for path in sorted(files):
             z.writestr(path, files[path])
     if profile:
-        build.WGT = WGT  # sign() signs build.WGT in place
-        build.sign(profile)
+        build.sign(profile, WGT)
     print('Built %s (%d files, %d MB, %s)' % (os.path.relpath(WGT, ROOT), len(files), os.path.getsize(WGT) // 2**20,
                                              'signed with "%s"' % profile if profile else 'not signed'))
 
