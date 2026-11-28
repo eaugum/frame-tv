@@ -45,7 +45,7 @@ unavailable, isn't shown.
 |---|---|---|---|
 | Light scenes | `home_assistant_scenes` | `script`, `scene` | OK runs it |
 | Lights | `home_assistant_lights` | `light`, `switch` | OK turns it on and off; a dimmable light gets a dimmer, where ← → changes it by 10 % |
-| Curtains | `home_assistant_covers` | `cover` | Open, closed, opening or closing, and the position. A curtain with a position works like the dimmer: ← → changes it by 10 %, OK opens or closes it all the way. OK stops one that's moving, and opens or closes one without a position. The slats' tilt isn't there |
+| Curtains | `home_assistant_covers` | `cover` | Open, closed, opening or closing, and how far down it is (the bar is full when it's closed). A curtain with a position works like the dimmer: → pulls it down 10 %, ← pulls it up, OK opens or closes it all the way. OK stops one that's moving, and opens or closes one without a position. Slats that tilt also show their tilt, and ↑ ↓ change it by 10 % (↑ opens them) |
 | Electricity | `home_assistant_power` | `sensor` | The first is the big number, with the day's range if it has the attributes `min_price` and `max_price` (and `avg_price`). Up to three more are plain lines |
 | Washer and dryer | `home_assistant_laundry` | `binary_sensor`, `switch`, `input_boolean`, `sensor` | Running only when the state is `on`, so a `sensor` needs a template that says `on`. Also how long ago it changed. At most four |
 | Guest network | `home_assistant_guest_wifi` | `image`, `switch` | The QR code from the `image`; a `switch` that is off says the network is off |

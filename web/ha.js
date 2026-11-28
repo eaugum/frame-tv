@@ -71,7 +71,8 @@ var HA = (function () {
       'light.mood_lights': {state: 'off', attributes: {}, changed: now - 7200000},
       'light.all': {state: 'on', attributes: {brightness: 46}, changed: now - 600000},
       'cover.pleated': {state: 'open', attributes: {current_position: 60, supported_features: 15}, changed: now - 3600000},
-      'cover.slats': {state: 'closed', attributes: {current_position: 0, supported_features: 15}, changed: now - 7200000},
+      'cover.slats': {state: 'closed', attributes: {current_position: 0, current_tilt_position: 50, supported_features: 191},
+        changed: now - 7200000},
       'cover.bedroom': {state: 'closed', attributes: {supported_features: 3}, changed: now - 7200000},
       'sensor.price': {state: '1.357', attributes: {unit_of_measurement: 'NOK/kWh', friendly_name: 'Electricity price',
         min_price: 0.144, avg_price: 0.788, max_price: 1.563}, changed: now},
@@ -243,11 +244,14 @@ var HA = (function () {
     send(msg, function (ok) { if (done) done(ok); });
   }
 
-  /** Moves a curtain: action open, close, stop or position (pct 0 = closed, 100 = open); done(ok). */
+  /** Moves a curtain: action open, close, stop, position or tilt (pct 0 = closed, 100 = open); done(ok). */
   function cover(id, action, pct, done) {
     if (SAMPLE) {
       var s = states[id];
-      if (s && action !== 'stop') {
+      if (s && action === 'tilt') {
+        s.attributes.current_tilt_position = pct;
+        changed();
+      } else if (s && action !== 'stop') {
         var p = action === 'open' ? 100 : action === 'close' ? 0 : pct;
         s.state = p > 0 ? 'open' : 'closed';
         if (s.attributes.current_position !== undefined) s.attributes.current_position = p;
@@ -257,14 +261,18 @@ var HA = (function () {
       if (done) done(true);
       return;
     }
-    var msg = {type: 'call_service', domain: 'cover', service: action === 'position' ? 'set_cover_position' : action + '_cover',
-      target: {entity_id: id}};
+    var service = action === 'position' ? 'set_cover_position' : action === 'tilt' ? 'set_cover_tilt_position' : action + '_cover';
+    var msg = {type: 'call_service', domain: 'cover', service: service, target: {entity_id: id}};
     if (action === 'position') msg.service_data = {position: pct};
+    if (action === 'tilt') msg.service_data = {tilt_position: pct};
     send(msg, function (ok) { if (done) done(ok); });
   }
 
   /** A curtain that can be set to a position (supported_features: 1 open, 2 close, 4 position, 8 stop). */
   function positions(e) { return /^cover\./.test(e.id) && ((e.attributes.supported_features || 0) & 4) !== 0; }
+
+  /** A curtain whose slats can be tilted to an angle (supported_features 128: set_tilt_position). */
+  function tilts(e) { return /^cover\./.test(e.id) && ((e.attributes.supported_features || 0) & 128) !== 0; }
 
   /** A light that dims (its color modes are more than on and off). */
   function dims(e) {
@@ -319,6 +327,7 @@ var HA = (function () {
     },
     dims: dims,
     positions: positions,
+    tilts: tilts,
     /** Every entity in HA, for Home Settings: done([{id, name}]) sorted by name, or done(null) without a connection. */
     states: function (answer) {
       // Always later, never inside the caller (a closed socket would answer at once).

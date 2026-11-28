@@ -58,19 +58,19 @@ test('a tile per curtain, with its state and position; ← → and OK move it', 
   openTab(app);
   let t = tiles(app);
   assert.equal(t.length, 3, JSON.stringify(t));
-  assert.match(t[0].text, /Plissé.*Open.*60%/);
-  assert.match(t[1].text, /Lamell.*Closing….*30%/);
+  assert.match(t[0].text, /Plissé.*Open.*40% down/, 'the number and the bar say how far down');
+  assert.match(t[1].text, /Lamell.*Closing….*70% down/);
   assert.match(t[2].text, /Simple.*Closed/);
   assert.doesNotMatch(t[2].text, /%/, 'no number when closed, and no position without one');
 
   app.key('ok');   // the dimmer on Plissé
   assert.match(tiles(app)[0].cls, /ha-dim/);
   app.key('right');
-  app.key('right');
-  assert.match(tiles(app)[0].text, /80%/, 'at once on the screen');
+  app.key('right');   // → pulls it down
+  assert.match(tiles(app)[0].text, /60% down/, 'at once on the screen');
   assert.equal(calls(sock).length, 0, 'not to HA before the presses stop');
   app.advance(300);
-  assert.deepEqual(calls(sock).map((m) => [m.service, m.service_data]), [['set_cover_position', {position: 80}]]);
+  assert.deepEqual(calls(sock).map((m) => [m.service, m.service_data]), [['set_cover_position', {position: 40}]]);
   app.key('ok');   // all the way closed
   app.advance(300);
   assert.deepEqual(calls(sock)[1].service_data, {position: 0});
@@ -142,4 +142,38 @@ test('↓ from a lone light reaches the curtains under it, not the guest network
   assert.match(focus(), /Guest Wi-Fi/);
   app.key('up');
   assert.match(focus(), /Curtain/);
+});
+
+// AUG-1883: the slats' tilt.
+
+test('↑ ↓ tilt the slats of a curtain that tilts; on one that doesn\'t they end the dimmer', () => {
+  const {app, sock, sub} = connected(['cover.lamell', 'cover.plisse']);
+  sock.onmessage({data: JSON.stringify({type: 'event', id: sub, event: {c: {'cover.lamell': {'+': {s: 'open',
+    a: {current_position: 100, current_tilt_position: 50, supported_features: 191}}}}}})});
+  app.advance(1000);
+  openTab(app);
+  assert.match(tiles(app)[0].text, /Open(Tilt 50%)$/, 'all the way up: no number, only the tilt');
+  assert.doesNotMatch(tiles(app)[1].text, /Tilt/, 'Plissé has no tilt');
+
+  app.key('ok');
+  assert.match(tiles(app)[0].text, /↑ ↓ tilt/);
+  app.key('up');
+  app.key('up');
+  assert.match(tiles(app)[0].text, /Tilt 70%/, 'at once on the screen');
+  assert.match(tiles(app)[0].cls, /ha-dim/, '↑ didn\'t end the dimmer');
+  app.key('right');   // the position as well, sent on its own
+  assert.match(tiles(app)[0].text, /10% down · Tilt 70%/);
+  app.advance(300);
+  const sent = calls(sock).map((m) => [m.service, m.service_data]);
+  assert.deepEqual(sent.sort(), [['set_cover_position', {position: 90}], ['set_cover_tilt_position', {tilt_position: 70}]]);
+  for (let i = 0; i < 9; i++) app.key('down');
+  app.advance(300);
+  assert.deepEqual(calls(sock).pop().service_data, {tilt_position: 0}, 'no lower than 0');
+  app.key('back');
+
+  app.key('right');
+  app.key('ok');   // Plissé: ↓ ends the dimmer, as on a light
+  assert.match(tiles(app)[1].cls, /ha-dim/);
+  app.key('down');
+  assert.doesNotMatch(tiles(app)[1].cls, /ha-dim/);
 });

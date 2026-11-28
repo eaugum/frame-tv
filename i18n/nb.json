@@ -256,6 +256,7 @@
  "This TV is signed in to YouTube as {name}.": "TV-en er logget inn på YouTube som {name}.",
  "This TV is signed in to YouTube.": "TV-en er logget inn på YouTube.",
  "Thunderstorms": "Torden",
+ "Tilt {n}%": "Vinkel {n} %",
  "Time Watched": "Tid sett",
  "Today": "I dag",
  "Token": "Token",
@@ -358,10 +359,12 @@
  "{n} h this year": "{n} t i år",
  "{n} min ago": "for {n} min siden",
  "{n}%": "{n} %",
+ "{n}% down": "{n} % nede",
  "{service} turned it down.": "{service} avviste den.",
  "{title} isn't on any app on this TV.": "{title} finnes ikke i noen app på denne TV-en.",
  "{watched} of {total}": "{watched} av {total}",
  "← → brightness · OK on/off": "← → lysstyrke · OK av/på",
  "← → position · OK open/close": "← → posisjon · OK åpne/lukke",
+ "← → position · ↑ ↓ tilt": "← → posisjon · ↑ ↓ vinkel",
  "← → volume": "← → volum"
 }

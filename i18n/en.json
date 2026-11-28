@@ -256,6 +256,7 @@
  "This TV is signed in to YouTube as {name}.": "This TV is signed in to YouTube as {name}.",
  "This TV is signed in to YouTube.": "This TV is signed in to YouTube.",
  "Thunderstorms": "Thunderstorms",
+ "Tilt {n}%": "Tilt {n}%",
  "Time Watched": "Time Watched",
  "Today": "Today",
  "Token": "Token",
@@ -358,10 +359,12 @@
  "{n} h this year": "{n} h this year",
  "{n} min ago": "{n} min ago",
  "{n}%": "{n}%",
+ "{n}% down": "{n}% down",
  "{service} turned it down.": "{service} turned it down.",
  "{title} isn't on any app on this TV.": "{title} isn't on any app on this TV.",
  "{watched} of {total}": "{watched} of {total}",
  "← → brightness · OK on/off": "← → brightness · OK on/off",
  "← → position · OK open/close": "← → position · OK open/close",
+ "← → position · ↑ ↓ tilt": "← → position · ↑ ↓ tilt",
  "← → volume": "← → volume"
 }

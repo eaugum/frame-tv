@@ -1833,7 +1833,8 @@
 
   // A light being dimmed or a curtain being moved: {id, pct, timer, send, set(id, pct, done), ok()}. OK on a light
   // that dims or a curtain with a position starts it; ← → change it by 10 %, OK turns the light on or off (opens or
-  // closes the curtain, or stops it while it moves), and Back, ↑ or ↓ (or a while without a press) end it.
+  // closes the curtain, or stops it while it moves), ↑ ↓ tilt slats that tilt, and Back, ↑ or ↓ otherwise (or a while
+  // without a press) end it.
   var dimming = null, DIM_IDLE = 10000;
 
   function pctOf(e) { return e.state === 'on' ? Math.max(1, Math.round((e.attributes.brightness || 255) / 2.55)) : 0; }
@@ -1880,10 +1881,11 @@
   }
 
   function coverTile(x, y, w, h, e) {
-    var pos = HA.positions(e), active = dimming && dimming.id === e.id, moving = coverMoving(e);
+    var pos = HA.positions(e), active = dimming && dimming.id === e.id, moving = coverMoving(e), tilts = HA.tilts(e);
     var pct = active ? dimming.pct : coverPct(e), open = moving || pct > 0;
+    var tilt = active && dimming.tilt !== undefined ? dimming.tilt : e.attributes.current_tilt_position;
     var t = tile(x, y, w, h, (open ? 'ha-on' : '') + (active ? ' ha-dim' : ''), function () {
-      if (pos && !moving) startDim(e.id, coverPct(e), coverSet, coverDimOk);
+      if (pos && !moving) startDim(e.id, coverPct(e), coverSet, coverDimOk, {tilt: tilts ? tilt || 0 : undefined, up: tilts ? tiltStep : null, flip: true});
       else coverOk(e);
     });
     el('div', 'label', t, tr('Curtain'));
@@ -1892,11 +1894,14 @@
     el('span', open ? 'st st-on' : 'st st-off', sub, e.state === 'opening' ? '● ' + tr('Opening…')
       : e.state === 'closing' ? '● ' + tr('Closing…') : open ? '● ' + tr('cover|Open') : '○ ' + tr('cover|Closed'));
     if (pos) {
-      if (pct > 0) sub.appendChild(document.createTextNode(trf('{n}%', {n: pct})));
+      // How far down it is, as the bar shows it: → pulls it down and the bar grows (HA's position is how open).
+      var down = 100 - pct, text = down > 0 && down < 100 ? trf('{n}% down', {n: down}) : '';
+      if (tilts && tilt !== undefined) text += (text ? ' · ' : '') + trf('Tilt {n}%', {n: tilt});
+      if (text) sub.appendChild(document.createTextNode(text));
       var bar = el('div', 'ha-bar', t);
-      transform(el('i', '', bar), 'scaleX(' + (pct / 100).toFixed(3) + ')');
+      transform(el('i', '', bar), 'scaleX(' + (down / 100).toFixed(3) + ')');
     }
-    if (active) el('div', 'ha-hint', t, tr('← → position · OK open/close'));
+    if (active) el('div', 'ha-hint', t, tilts ? tr('← → position · ↑ ↓ tilt') : tr('← → position · OK open/close'));
     ring(t);
   }
 
@@ -1913,9 +1918,29 @@
     dimToggle();
   }
 
-  /** Starts the dimmer for an entity at pct; set(id, pct, done) sends a new value, ok() is what OK does then. */
-  function startDim(id, pct, set, ok) {
-    dimming = {id: id, pct: pct, timer: 0, send: 0, set: set, ok: ok};
+  /**
+   * Slats being tilted: ↑ opens them 10 %, ↓ closes them 10 % (100 = open), at once on the screen and to HA once the
+   * presses stop, apart from the position.
+   */
+  function tiltStep(dy) {
+    var d = dimming;
+    d.tilt = Math.max(0, Math.min(100, Math.round(d.tilt / 10) * 10 - dy * 10));
+    dimIdle();
+    renderHA();
+    update();
+    clearTimeout(d.tiltSend);
+    d.tiltSend = setTimeout(function () {
+      HA.cover(d.id, 'tilt', d.tilt, function (ok) { if (!ok) toast(tr("Home Assistant didn't answer.")); });
+    }, 300);
+  }
+
+  /**
+   * Starts the dimmer for an entity at pct; set(id, pct, done) sends a new value, ok() is what OK does then. more:
+   * {tilt, up(dy)} for ↑ ↓ (without it they end the dimmer), flip: → lowers pct (a curtain: → pulls it down).
+   */
+  function startDim(id, pct, set, ok, more) {
+    dimming = {id: id, pct: pct, timer: 0, send: 0, set: set, ok: ok, tilt: more ? more.tilt : undefined,
+      tiltSend: 0, up: more ? more.up : null, flip: !!(more && more.flip)};
     dimIdle();
     renderHA();
     update();
@@ -1954,7 +1979,9 @@
     }, 300);
   }
 
-  function dimStep(dx) { setDim(Math.max(0, Math.min(100, Math.round(dimming.pct / 10) * 10 + dx * 10))); }
+  function dimStep(dx) {
+    setDim(Math.max(0, Math.min(100, Math.round(dimming.pct / 10) * 10 + (dimming.flip ? -dx : dx) * 10)));
+  }
 
   function dimToggle() { setDim(dimming.pct > 0 ? 0 : 100); }
 
@@ -4107,6 +4134,7 @@
     }
     if (dimFocused()) {
       if (dx) dimStep(dx);
+      else if (dimming.up) dimming.up(dy);
       else endDim();
       return;
     }
