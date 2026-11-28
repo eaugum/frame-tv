@@ -41,7 +41,9 @@ signed with the same certificate. After the folder has moved, run `tizen/add-pro
 password). A new certificate: `tizen/make-certificate.sh`, which makes the profile `frametv` unless you name another.
 
 Samsung's own CLI installer stops on a Mac without Rosetta, since it brings an Intel Java, and still exits with 0.
-`tizen/get-tools.sh` therefore takes the four packages from the same server and uses Homebrew's Java 17.
+`tizen/get-tools.sh` therefore takes the four packages from the same server, at the paths and SHA-256 values pinned in
+the script, and uses Homebrew's Java 17. .NET is SDK 6.0.428, checked against the SHA-512 pinned there and in
+`tools/root/root.sh`.
 
 ### Preview on the Mac
 

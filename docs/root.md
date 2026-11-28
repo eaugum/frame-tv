@@ -30,8 +30,9 @@ and 8002) and `user-presence` (stopping it after a restart made the tested Frame
 1. Developer Mode on the TV, with this Mac as Host PC IP ([install step 2](install.md#2-turn-on-developer-mode-on-the-tv)).
 2. Copy `tools/root/root.example.env` to `root.local.env` (gitignored) and fill in the TV: its IP, the model and
    firmware from Settings → Support → About This TV, and the build date from `/proc/target_version`.
-3. `tools/root/root.sh check` fetches what it needs into `tools/root/work/` (sdb, .NET 6, frame-privacy at a pinned
-   commit; Samsung's sdb needs Rosetta on Apple Silicon) and checks root and the build. It changes nothing.
+3. `tools/root/root.sh check` fetches what it needs into `tools/root/work/` (sdb and .NET SDK 6.0.428, each checked
+   against its pinned checksum, and frame-privacy and its quiet-tizen at pinned commits; Samsung's sdb needs Rosetta on
+   Apple Silicon) and checks root and the build. It changes nothing.
 
 Then from the setup page (`python3 tools/setup.py`, "Root on the TV") or the terminal:
 

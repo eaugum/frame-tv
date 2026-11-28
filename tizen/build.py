@@ -32,6 +32,11 @@ import webapp  # noqa: E402
 OUT = os.path.join(ROOT, 'out', 'tizen')
 WGT = os.path.join(ROOT, 'FrameTV.wgt')
 TPK = os.path.join(ROOT, 'FrameTVService.tpk')
+# dotnet, MSBuild and NuGet look for these in every folder above a build and take the first they find; the service's
+# build folder has its own, so nothing above it is read. The SDK is the one tizen/get-tools.sh fetches (AUG-1794).
+STOPS = {'Directory.Build.props': '<Project />\n', 'Directory.Build.targets': '<Project />\n',
+         'Directory.Build.rsp': '', 'Directory.Packages.props': '<Project />\n',
+         'global.json': '{"sdk": {"version": "6.0.428", "rollForward": "latestPatch"}}\n'}
 
 
 def tizen_cli():
@@ -105,8 +110,14 @@ def build_service(profile):
     cli = dotnet()
     if not cli:
         return None
-    work = tempfile.mkdtemp()
+    # In the repo's out/, not the temporary folder: NuGet reads every NuGet.Config above the build, and /tmp is
+    # anyone's.
+    os.makedirs(os.path.join(ROOT, 'out'), exist_ok=True)
+    work = tempfile.mkdtemp(dir=os.path.join(ROOT, 'out'))
     try:
+        for name, text in STOPS.items():
+            with open(os.path.join(work, name), 'w', encoding='utf-8') as f:
+                f.write(text)
         src = os.path.join(work, 'service')
         shutil.copytree(os.path.join(ROOT, 'tizen', 'service'), src)
         os.makedirs(os.path.join(src, 'shared', 'res'))

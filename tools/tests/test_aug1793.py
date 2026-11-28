@@ -370,6 +370,11 @@ class GetTools(unittest.TestCase):
             listing.append('Package : %s\nPath : %s\nSHA256 : %s\n' % (name, path,
                                                                        hashlib.sha256(data.getvalue()).hexdigest()))
         self.files['/pkg_list_macos-64'] = '\n'.join(listing).encode()
+        # get-tools.sh checks the pins in the script; the fakes' own are given in a test-only pins file (AUG-1794).
+        self.pins = os.path.join(self.dir, 'pins.txt')
+        with open(self.pins, 'w') as f:
+            f.write(''.join('%s /%s.zip %s\n' % (n, n, hashlib.sha256(self.files['/%s.zip' % n]).hexdigest())
+                            for n in self.PACKAGES))
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.site = {'files': self.files, 'cut': self.cut}
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -379,7 +384,7 @@ class GetTools(unittest.TestCase):
 
     def run_script(self):
         env = {'PATH': self.bin + ':/usr/bin:/bin', 'HOME': self.dir, 'TIZEN_REPO': self.url,
-               'DOTNET_INSTALL_URL': self.url + '/dotnet-install.sh', 'no_proxy': '127.0.0.1'}
+               'DOTNET_INSTALL_URL': self.url + '/dotnet-install.sh', 'no_proxy': '127.0.0.1', 'TIZEN_PINS_FILE': self.pins}
         run = subprocess.run(['/bin/zsh', os.path.join(self.tree, 'tizen', 'get-tools.sh')], env=env,
                              capture_output=True, text=True, timeout=60)
         return run.returncode, run.stdout + run.stderr

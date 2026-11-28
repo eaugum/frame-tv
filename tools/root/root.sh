@@ -20,8 +20,17 @@ test -f "$CONFIG" || { echo "Missing $CONFIG: copy root.example.env and fill it 
 
 FP_URL=https://github.com/OsloSwede88/frame-privacy.git
 FP_COMMIT=dd6a31b663b9063fbeb5a2a2174d4a9be78c475c
+# The quiet-tizen that frame-privacy's setup.sh at FP_COMMIT checks out. Its Frame patch and ours are changes in the
+# working tree, so HEAD stays at this commit.
+QT_COMMIT=cf518d7a9278dca7990e27756218258e44044a29
 SDB_ZIP=sdb_4.2.36_macos-64.zip
 SDB_SHA256=0bd307ac8382c857be5c2106dd5b8587b10c1c91ac1e504de8432c8276bc28c5
+# .NET 6's last SDK, from Microsoft's releases.json for 6.0. tizen/get-tools.sh pins the same (tools/tests/test_aug1794.py).
+DOTNET_VERSION=6.0.428
+DOTNET_ARM64=https://builds.dotnet.microsoft.com/dotnet/Sdk/6.0.428/dotnet-sdk-6.0.428-osx-arm64.tar.gz
+DOTNET_ARM64_SHA512=b60e74b56efc5bdb05be9c954bca6fddbc6baa79213b120fd803c75252c54cf4a6f45255b532c18ceae8c4c1c2a60d2702309156f9ab1436bd71f68947c37215
+DOTNET_X64=https://builds.dotnet.microsoft.com/dotnet/Sdk/6.0.428/dotnet-sdk-6.0.428-osx-x64.tar.gz
+DOTNET_X64_SHA512=ffd6d342cc700cad4fe8fd6a29896d55f8bd7f687f5c2ef9ae68449c3c1cee4897d2318505075bab2a92538e0db8605df13559923d861d9123ba59c5fb0e5bd2
 
 WORK=$HERE/work
 FP=$WORK/frame-privacy
@@ -37,7 +46,14 @@ prepare() {
         echo 'Rosetta is missing. Run this yourself, then try again: softwareupdate --install-rosetta' >&2
         exit 1
     fi
-    mkdir -p "$WORK"
+    mkdir -p "$WORK" "$WORK/tmp"
+    # dotnet, MSBuild and NuGet look for these in every folder above a build and take the first they find: these stop
+    # the search here for every build below (quiet-tizen's and Probe's), as tizen/build.py does for the service.
+    for f in Directory.Build.props Directory.Build.targets Directory.Packages.props; do
+        echo '<Project />' > "$WORK/$f"
+    done
+    : > "$WORK/Directory.Build.rsp"
+    printf '{"sdk": {"version": "%s", "rollForward": "latestPatch"}}\n' "$DOTNET_VERSION" > "$WORK/global.json"
     if [ ! -x "$SDB" ]; then
         echo 'Fetching sdb...'
         curl -fsS "https://download.tizen.org/sdk/tizenstudio/official/binary/$SDB_ZIP" -o "$WORK/sdb.zip"
@@ -48,8 +64,16 @@ prepare() {
     fi
     if [ ! -x "$DOTNET" ]; then
         echo 'Fetching .NET 6...'
-        curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$WORK/dotnet-install.sh"
-        bash "$WORK/dotnet-install.sh" --channel 6.0 --install-dir "$WORK/dotnet" --no-path
+        if [ "$(uname -m)" = arm64 ]; then url=$DOTNET_ARM64 sum=$DOTNET_ARM64_SHA512; else url=$DOTNET_X64 sum=$DOTNET_X64_SHA512; fi
+        rm -rf "$WORK/dotnet.new"
+        curl -fsSL --proto-redir '=https' "$url" -o "$WORK/dotnet.tar.gz"
+        test "$(shasum -a 512 "$WORK/dotnet.tar.gz" | cut -d' ' -f1)" = "$sum" || {
+            rm -f "$WORK/dotnet.tar.gz"; echo '.NET 6 did not match its checksum.' >&2; exit 1; }
+        # Unpacked beside it and moved into place only when complete, so an interrupted run leaves nothing installed.
+        mkdir "$WORK/dotnet.new"
+        tar -xzf "$WORK/dotnet.tar.gz" -C "$WORK/dotnet.new"
+        rm -rf "$WORK/dotnet" "$WORK/dotnet.tar.gz"
+        mv "$WORK/dotnet.new" "$WORK/dotnet"
     fi
     if [ ! -d "$FP/.git" ]; then
         git clone --quiet "$FP_URL" "$FP"
@@ -60,6 +84,8 @@ prepare() {
     if [ ! -d "$QT/.git" ] || ! grep -q DEFAULT_PROFILE "$QT/tools/tv.py"; then
         (cd "$FP" && ./setup.sh)
     fi
+    test "$(git -C "$QT" rev-parse HEAD 2>/dev/null)" = "$QT_COMMIT" || {
+        echo "$QT is not at the pinned commit $QT_COMMIT." >&2; exit 1; }
     cd "$QT"
     # On this firmware a staged script file fails, so the runtime check has to stay inline.
     if ! git apply --reverse --check "$HERE/runtime-check.patch" 2>/dev/null; then
@@ -79,7 +105,8 @@ json.dump(profile, open(path, 'w'), indent=2)
 EOF
     fi
     if [ ! -f .local/build/payloads/SamsungTvRootAgent.dll ]; then
-        python3 tools/build.py payloads --target-framework netcoreapp3.1
+        # Its temporary folders under work/ too, where the files above stop the search.
+        TMPDIR=$WORK/tmp python3 tools/build.py payloads --target-framework netcoreapp3.1
     fi
     # Probe reads and sets the Home app through Samsung's native API; the TV runs .NET Core 3.1.
     if [ ! -f "$WORK/probe/Probe.dll" ]; then
