@@ -1,7 +1,7 @@
 /*
  * Home Assistant on the home screen (AUG-1437), over HA's WebSocket API (no CORS there, unlike its REST API):
- * subscribe_entities for the entities config.properties names, call_service when OK runs a scene or turns a light
- * on or off, and subscribe_events for frametv_notify ({title, message, seconds?}), shown on the TV. The TV says what
+ * subscribe_entities for the entities config.properties names, call_service when OK runs a scene, turns a light
+ * on or off or moves a curtain, and subscribe_events for frametv_notify ({title, message, seconds?}), shown on the TV. The TV says what
  * it's doing with the event frametv_state: {state: 'home'} when Frame TV is on the screen, {state: 'app', app, app_id,
  * title?, kind?} when it opens an app (kind: show, movie, video or trailer), and {state: 'hidden'} when it's left some other way
  * (the remote's Home, or the TV turned off). Both events need an admin user in HA.
@@ -32,6 +32,7 @@ var HA = (function () {
   var GROUPS = {
     scenes: picks(Settings.get('homeAssistantScenes')),
     lights: picks(Settings.get('homeAssistantLights')),
+    covers: picks(Settings.get('homeAssistantCovers')),
     power: picks(Settings.get('homeAssistantPower')),
     laundry: picks(Settings.get('homeAssistantLaundry')),
     guest: picks(Settings.get('homeAssistantGuestWifi'))
@@ -41,6 +42,7 @@ var HA = (function () {
     GROUPS = {
       scenes: picks(['script.home:Home', 'script.evening:Evening', 'script.bedtime:Bedtime', 'script.lights_off:Lights off']),
       lights: picks(['light.string_lights:String lights', 'light.mood_lights:Mood lights', 'light.all:All lights']),
+      covers: picks(['cover.pleated:Pleated blind', 'cover.slats:Slats', 'cover.bedroom:Bedroom']),
       power: picks(['sensor.price', 'sensor.grid:Grid fee']),
       laundry: picks(['input_boolean.washer:Washer', 'input_boolean.dryer:Dryer']),
       guest: []
@@ -68,6 +70,9 @@ var HA = (function () {
       'light.string_lights': {state: 'on', attributes: {brightness: 115, supported_color_modes: ['brightness']}, changed: now - 3600000},
       'light.mood_lights': {state: 'off', attributes: {}, changed: now - 7200000},
       'light.all': {state: 'on', attributes: {brightness: 46}, changed: now - 600000},
+      'cover.pleated': {state: 'open', attributes: {current_position: 60, supported_features: 15}, changed: now - 3600000},
+      'cover.slats': {state: 'closed', attributes: {current_position: 0, supported_features: 15}, changed: now - 7200000},
+      'cover.bedroom': {state: 'closed', attributes: {supported_features: 3}, changed: now - 7200000},
       'sensor.price': {state: '1.357', attributes: {unit_of_measurement: 'NOK/kWh', friendly_name: 'Electricity price',
         min_price: 0.144, avg_price: 0.788, max_price: 1.563}, changed: now},
       'sensor.grid': {state: '0.314', attributes: {unit_of_measurement: 'NOK/kWh'}, changed: now},
@@ -238,6 +243,29 @@ var HA = (function () {
     send(msg, function (ok) { if (done) done(ok); });
   }
 
+  /** Moves a curtain: action open, close, stop or position (pct 0 = closed, 100 = open); done(ok). */
+  function cover(id, action, pct, done) {
+    if (SAMPLE) {
+      var s = states[id];
+      if (s && action !== 'stop') {
+        var p = action === 'open' ? 100 : action === 'close' ? 0 : pct;
+        s.state = p > 0 ? 'open' : 'closed';
+        if (s.attributes.current_position !== undefined) s.attributes.current_position = p;
+        s.changed = Date.now();
+        changed();
+      }
+      if (done) done(true);
+      return;
+    }
+    var msg = {type: 'call_service', domain: 'cover', service: action === 'position' ? 'set_cover_position' : action + '_cover',
+      target: {entity_id: id}};
+    if (action === 'position') msg.service_data = {position: pct};
+    send(msg, function (ok) { if (done) done(ok); });
+  }
+
+  /** A curtain that can be set to a position (supported_features: 1 open, 2 close, 4 position, 8 stop). */
+  function positions(e) { return /^cover\./.test(e.id) && ((e.attributes.supported_features || 0) & 4) !== 0; }
+
   /** A light that dims (its color modes are more than on and off). */
   function dims(e) {
     var modes = e.attributes.supported_color_modes || [];
@@ -282,6 +310,7 @@ var HA = (function () {
     picture: picture,
     run: run,
     brightness: brightness,
+    cover: cover,
     /** Frame TV opens an app: app is {id, title}, item a title ({title, kind}) or a video, or null. */
     opening: function (app, item) {
       var d = {state: 'app', app: app.title || app.id, app_id: app.id};
@@ -289,6 +318,7 @@ var HA = (function () {
       tell(d);
     },
     dims: dims,
+    positions: positions,
     /** Every entity in HA, for Home Settings: done([{id, name}]) sorted by name, or done(null) without a connection. */
     states: function (answer) {
       // Always later, never inside the caller (a closed socket would answer at once).

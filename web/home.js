@@ -1784,7 +1784,7 @@
     endPane('github');
   }
 
-  // MARK: - Home Assistant: scenes, lights, power, laundry and the guest network (ha.js)
+  // MARK: - Home Assistant: scenes, lights, curtains, power, laundry and the guest network (ha.js)
 
   function decimal(v, digits) {
     var n = Number(v);
@@ -1827,8 +1827,9 @@
     ring(t);
   }
 
-  // A light being dimmed: {id, pct, timer}. OK on a light that dims starts it; ← → change it by 10 %, OK turns the
-  // light on or off, and Back, ↑ or ↓ (or a while without a press) end it.
+  // A light being dimmed or a curtain being moved: {id, pct, timer, send, set(id, pct, done), ok()}. OK on a light
+  // that dims or a curtain with a position starts it; ← → change it by 10 %, OK turns the light on or off (opens or
+  // closes the curtain, or stops it while it moves), and Back, ↑ or ↓ (or a while without a press) end it.
   var dimming = null, DIM_IDLE = 10000;
 
   function pctOf(e) { return e.state === 'on' ? Math.max(1, Math.round((e.attributes.brightness || 255) / 2.55)) : 0; }
@@ -1837,7 +1838,7 @@
     var dims = HA.dims(e), active = dimming && dimming.id === e.id;
     var pct = active ? dimming.pct : pctOf(e), on = pct > 0;
     var t = tile(x, y, w, h, (on ? 'ha-on' : '') + (active ? ' ha-dim' : ''), function () {
-      if (dims) startDim(e);
+      if (dims) startDim(e.id, pctOf(e), HA.brightness, dimToggle);
       else haRun(e);
     });
     el('div', 'label', t, tr('Light'));
@@ -1853,8 +1854,64 @@
     ring(t);
   }
 
-  function startDim(e) {
-    dimming = {id: e.id, pct: pctOf(e), timer: 0, send: 0};
+  /** A curtain's position, 0 (closed) to 100 (open); one without a position is 0 or 100. */
+  function coverPct(e) {
+    var p = e.attributes.current_position;
+    return HA.positions(e) && p !== undefined ? p : e.state === 'closed' ? 0 : 100;
+  }
+
+  function coverMoving(e) { return e.state === 'opening' || e.state === 'closing'; }
+
+  /** Opens, closes or stops a curtain; says so when HA doesn't. */
+  function coverDo(id, action, pct) {
+    HA.cover(id, action, pct, function (ok) { if (!ok) toast(tr("Home Assistant didn't answer.")); });
+  }
+
+  function coverSet(id, pct, done) { HA.cover(id, 'position', pct, done); }
+
+  /** OK on a curtain: stops it while it moves, otherwise opens it when it's closed and closes it when it isn't. */
+  function coverOk(e) {
+    if (coverMoving(e)) coverDo(e.id, 'stop');
+    else coverDo(e.id, e.state === 'closed' ? 'open' : 'close');
+  }
+
+  function coverTile(x, y, w, h, e) {
+    var pos = HA.positions(e), active = dimming && dimming.id === e.id, moving = coverMoving(e);
+    var pct = active ? dimming.pct : coverPct(e), open = moving || pct > 0;
+    var t = tile(x, y, w, h, (open ? 'ha-on' : '') + (active ? ' ha-dim' : ''), function () {
+      if (pos && !moving) startDim(e.id, coverPct(e), coverSet, coverDimOk);
+      else coverOk(e);
+    });
+    el('div', 'label', t, tr('Curtain'));
+    el('div', 'ha-name', t, e.name);
+    var sub = el('div', 'sub one', t);
+    el('span', open ? 'st st-on' : 'st st-off', sub, e.state === 'opening' ? '● ' + tr('Opening…')
+      : e.state === 'closing' ? '● ' + tr('Closing…') : open ? '● ' + tr('cover|Open') : '○ ' + tr('cover|Closed'));
+    if (pos) {
+      if (pct > 0) sub.appendChild(document.createTextNode(trf('{n}%', {n: pct})));
+      var bar = el('div', 'ha-bar', t);
+      transform(el('i', '', bar), 'scaleX(' + (pct / 100).toFixed(3) + ')');
+    }
+    if (active) el('div', 'ha-hint', t, tr('← → position · OK open/close'));
+    ring(t);
+  }
+
+  /** OK while a curtain is being moved: stops it if it's on its way, otherwise all the way open or closed. */
+  function coverDimOk() {
+    var list = HA.group('covers');
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id !== dimming.id || !coverMoving(list[i])) continue;
+      clearTimeout(dimming.send);
+      coverDo(dimming.id, 'stop');
+      dimIdle();
+      return;
+    }
+    dimToggle();
+  }
+
+  /** Starts the dimmer for an entity at pct; set(id, pct, done) sends a new value, ok() is what OK does then. */
+  function startDim(id, pct, set, ok) {
+    dimming = {id: id, pct: pct, timer: 0, send: 0, set: set, ok: ok};
     dimIdle();
     renderHA();
     update();
@@ -1889,7 +1946,7 @@
     update();
     clearTimeout(d.send);
     d.send = setTimeout(function () {
-      HA.brightness(d.id, d.pct, function (ok) { if (!ok) toast(tr("Home Assistant didn't answer.")); });
+      d.set(d.id, d.pct, function (ok) { if (!ok) toast(tr("Home Assistant didn't answer.")); });
     }, 300);
   }
 
@@ -1903,14 +1960,16 @@
     var n = el('div', 'hero-num', t, isNaN(parseFloat(first.state)) ? first.state : decimal(first.state, 2));
     el('small', '', n, haUnit(first));
     el('div', 'sub one', t, first.name);
-    var lines = el('div', 'lines', t);
+    // As many lines as the tile has room for: it's lower when the rows above take more (curtains, a second row of lights).
+    var lines = el('div', 'lines', t), room = Math.max(1, Math.floor((h - 264) / 41) + 1);
     if (a.min_price !== undefined && a.max_price !== undefined) {
+      room--;
       var li = el('div', 'li', lines);
       el('span', 'r', li, decimal(a.min_price, 2) + ' – ' + decimal(a.max_price, 2) +
         (a.avg_price !== undefined ? ' · ' + trf('avg {n}', {n: decimal(a.avg_price, 2)}) : ''));
       li.appendChild(document.createTextNode(tr('Today')));
     }
-    for (i = 1; i < list.length && i < 4; i++) {
+    for (i = 1; i < list.length && i < 4 && room > 0; i++, room--) {
       var o = el('div', 'li', lines);
       el('span', 'r', o, haValue(list[i]));
       o.appendChild(document.createTextNode(list[i].name));
@@ -1921,8 +1980,8 @@
   function laundryTile(x, y, w, h, list) {
     var t = tile(x, y, w, h, '', null);
     el('div', 'label', t, tr('Laundry'));
-    var lines = el('div', 'lines ha-lines', t);
-    for (var i = 0; i < list.length && i < 4; i++) {
+    var lines = el('div', 'lines ha-lines', t), room = Math.max(1, Math.floor((h - 129) / 50) + 1);
+    for (var i = 0; i < list.length && i < Math.min(4, room); i++) {
       var e = list[i], on = e.state === 'on', li = el('div', 'li', lines);
       el('span', 'r', li, e.changed ? (on ? trf('started {when}', {when: ago(e.changed)}) : ago(e.changed)) : '');
       el('span', on ? 'st st-on' : 'st st-off', li, on ? '● ' + tr('laundry|Running') : '○ ' + tr('laundry|Off'));
@@ -1962,16 +2021,17 @@
     var pane = startPane('ha'), problem = haProblem();
     if (HA.sample()) note(pane, tr('Sample data: add home_assistant_url and home_assistant_token to config.properties'));
     else if (problem) note(pane, problem);
-    var scenes = HA.group('scenes'), lights = HA.group('lights'), power = HA.group('power');
+    var scenes = HA.group('scenes'), lights = HA.group('lights'), covers = HA.group('covers'), power = HA.group('power');
     var laundry = HA.group('laundry'), guest = HA.group('guest'), y = 150;
     y = haRows(scenes, y, 180, sceneTile);
     y = haRows(lights, y, 180, lightTile);
+    y = haRows(covers, y, 180, coverTile);
     var row = [];
     if (power.length) row.push({w: 700, draw: function (x, ty, w, h) { powerTile(x, ty, w, h, power); }});
     if (laundry.length) row.push({w: 520, draw: function (x, ty, w, h) { laundryTile(x, ty, w, h, laundry); }});
     if (guest.length) row.push({w: 476, draw: function (x, ty, w, h) { guestTile(x, ty, w, h, guest); }});
     if (row.length) tileRow(row, y, Math.min(340, 1010 - y));
-    if (!scenes.length && !lights.length && !row.length && !problem) {
+    if (!scenes.length && !lights.length && !covers.length && !row.length && !problem) {
       var t = tile(112, 150, 1696, 210, 'quiet', null);
       el('div', 'label', t, 'Home Assistant');
       el('div', 'sub', t, tr('Nothing to show yet: pick what to show in the gear → Home Assistant.'));
@@ -3271,6 +3331,7 @@
     var groups = [
       ['homeAssistantScenes', tr('Light scenes'), ['script', 'scene']],
       ['homeAssistantLights', tr('Lights'), ['light', 'switch']],
+      ['homeAssistantCovers', tr('Curtains'), ['cover']],
       ['homeAssistantPower', tr('Electricity'), ['sensor']],
       ['homeAssistantLaundry', tr('Washer and dryer'), ['binary_sensor', 'switch', 'input_boolean', 'sensor']],
       ['homeAssistantGuestWifi', tr('Guest network'), ['image', 'switch']]
@@ -3987,7 +4048,7 @@
       else enterTab();
       return;
     }
-    if (dimFocused()) { dimToggle(); return; }
+    if (dimFocused()) { dimming.ok(); return; }
     if (volumeFocused()) { endVolume(); return; }
     var f = focused();
     if (f && f.run) f.run();

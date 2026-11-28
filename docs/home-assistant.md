@@ -29,7 +29,7 @@ works, since Home Assistant only lets admins listen to custom events and fire ev
 
 | | Admin | Not admin |
 |---|---|---|
-| The tab and the tile: lights, scenes, electricity, laundry, guest network | Yes | Yes |
+| The tab and the tile: lights, scenes, curtains, electricity, laundry, guest network | Yes | Yes |
 | Notifications on the TV (`frametv_notify`) | Yes | **No** |
 | What the TV is doing (`frametv_state`, `sensor.frame_tv`, the cinema automation) | Yes | **No** |
 
@@ -45,6 +45,7 @@ unavailable, isn't shown.
 |---|---|---|---|
 | Light scenes | `home_assistant_scenes` | `script`, `scene` | OK runs it |
 | Lights | `home_assistant_lights` | `light`, `switch` | OK turns it on and off; a dimmable light gets a dimmer, where ← → changes it by 10 % |
+| Curtains | `home_assistant_covers` | `cover` | Open, closed, opening or closing, and the position. A curtain with a position works like the dimmer: ← → changes it by 10 %, OK opens or closes it all the way. OK stops one that's moving, and opens or closes one without a position. The slats' tilt isn't there |
 | Electricity | `home_assistant_power` | `sensor` | The first is the big number, with the day's range if it has the attributes `min_price` and `max_price` (and `avg_price`). Up to three more are plain lines |
 | Washer and dryer | `home_assistant_laundry` | `binary_sensor`, `switch`, `input_boolean`, `sensor` | Running only when the state is `on`, so a `sensor` needs a template that says `on`. Also how long ago it changed. At most four |
 | Guest network | `home_assistant_guest_wifi` | `image`, `switch` | The QR code from the `image`; a `switch` that is off says the network is off |

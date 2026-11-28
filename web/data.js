@@ -21,7 +21,7 @@ var Settings = (function () {
     youtube: false, youtubeClientId: '', youtubeClientSecret: '',
     github: false, githubToken: '', githubHide: [], vercel: false, vercelToken: '', vercelTeam: '',
     homeAssistant: false, homeAssistantUrl: '', homeAssistantToken: '', homeAssistantScenes: [],
-    homeAssistantLights: [], homeAssistantPower: [], homeAssistantLaundry: [], homeAssistantGuestWifi: [],
+    homeAssistantLights: [], homeAssistantCovers: [], homeAssistantPower: [], homeAssistantLaundry: [], homeAssistantGuestWifi: [],
     spotify: false, spotifyClientId: '', spotifyRefreshToken: '',
     art: false, artUrl: '', artKey: '',
     youtubeRefreshToken: '', staseraToken: '', shelf: null, youtubeShelf: null, youtubePlaylist: '', saverMinutes: 15, saverEvery: 5

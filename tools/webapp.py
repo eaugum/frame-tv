@@ -27,7 +27,8 @@ MODULES = ('stasera', 'youtube', 'github', 'vercel', 'homeAssistant', 'spotify',
 # Mac" (AUG-1521): {key in the file: name in config.js}.
 LISTS = {'hide_apps': 'hideApps', 'shelf': 'shelf', 'youtube_shelf': 'youtubeShelf',
          'home_assistant_scenes': 'homeAssistantScenes',
-         'home_assistant_lights': 'homeAssistantLights', 'home_assistant_power': 'homeAssistantPower',
+         'home_assistant_lights': 'homeAssistantLights', 'home_assistant_covers': 'homeAssistantCovers',
+         'home_assistant_power': 'homeAssistantPower',
          'home_assistant_laundry': 'homeAssistantLaundry', 'home_assistant_guest_wifi': 'homeAssistantGuestWifi'}
 WHOLE = {'saver_minutes': 'saverMinutes', 'saver_every': 'saverEvery'}
 TEXTS = {'youtube_playlist': 'youtubePlaylist', 'youtube_refresh_token': 'youtubeRefreshToken',
