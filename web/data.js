@@ -283,38 +283,68 @@ var Data = (function () {
 
   // MARK: - Streaming services and their apps
 
-  /** Service name in Stasera (part of it, lowercase) → our key, how to find its app on the TV (id, name), its name. */
+  /** Service name in Stasera (part of it, lowercase) → our key, its name. */
   var SERVICES = [
-    ['netflix', 'netflix', /^netflix$/, /netflix/i, 'Netflix'],
-    ['prime video', 'prime', /^amazon$/, /prime video|amazon/i, 'Prime Video'],
-    ['disney', 'disney', /disney/, /disney/i, 'Disney+'],
-    ['hulu', 'hulu', /^hulu/, /hulu/i, 'Hulu'],
-    ['paramount', 'paramount', /paramount|cbs/, /paramount/i, 'Paramount+'],
-    ['peacock', 'peacock', /peacock/, /peacock/i, 'Peacock'],
-    ['globoplay', 'globoplay', /globoplay/, /globoplay/i, 'Globoplay'],
-    ['max', 'max', /hbo|wbd|\.max|BeamCTV/, /^(hbo )?max$|hbo max/i, 'Max'],
-    ['apple tv', 'appletv', /appletv|apple\.tv|aria-video/, /apple tv/i, 'Apple TV'],
-    ['hotstar', 'hotstar', /hotstar/, /hotstar/i, 'JioHotstar'],
-    ['crunchyroll', 'crunchyroll', /crunchyroll/, /crunchyroll/i, 'Crunchyroll'],
+    ['netflix', 'netflix', 'Netflix'],
+    ['prime video', 'prime', 'Prime Video'],
+    ['disney', 'disney', 'Disney+'],
+    ['hulu', 'hulu', 'Hulu'],
+    ['paramount', 'paramount', 'Paramount+'],
+    ['peacock', 'peacock', 'Peacock'],
+    ['globoplay', 'globoplay', 'Globoplay'],
+    ['max', 'max', 'Max'],
+    ['apple tv', 'appletv', 'Apple TV'],
+    ['hotstar', 'hotstar', 'JioHotstar'],
+    ['crunchyroll', 'crunchyroll', 'Crunchyroll'],
     // Norway's own (Stasera's picks name them).
-    ['nrk', 'nrk', /nrk/i, /^nrk/i, 'NRK TV'],
-    ['tv 2', 'tv2', /tv2/i, /^tv ?2/i, 'TV 2 Play'],
-    ['viaplay', 'viaplay', /viaplay/i, /viaplay/i, 'Viaplay'],
-    ['skyshowtime', 'skyshowtime', /skyshowtime/i, /skyshowtime/i, 'SkyShowtime'],
-    ['vg tv', 'vgtv', /vgtv/i, /^vg ?tv/i, 'VG TV']
+    ['nrk', 'nrk', 'NRK TV'],
+    ['tv 2', 'tv2', 'TV 2 Play'],
+    ['viaplay', 'viaplay', 'Viaplay'],
+    ['skyshowtime', 'skyshowtime', 'SkyShowtime'],
+    ['vg tv', 'vgtv', 'VG TV']
   ];
+
+  // How to know a service's app on the TV (AUG-1800): its ids on Samsung TVs, else its whole name. Any app can take a
+  // name, not these ids, so an app with the id wins over every name; a name is only for ids not known here.
+  var APPS = {
+    netflix: [['RN1MCdNq8t.Netflix', 'org.tizen.netflix-app'], /^netflix$/i],
+    youtube: [['9Ur5IzDKqV.TizenYouTube'], /^youtube$/i],
+    prime: [['org.tizen.primevideo', 'evKhCgZelL.AmazonIgnitionLauncher2'], /^(amazon )?prime video$/i],
+    disney: [['MCmYXNxgcu.DisneyPlus'], /^disney(\+| ?plus)$/i],
+    max: [['NvZ26VG9Yw.HBOGOLAG', '5b8c3eb16b.BeamCTVDev'], /^(hbo )?max$/i],
+    appletv: [['com.samsung.tv.aria-video'], /^apple tv\+?$/i],
+    nrk: [['n8N84lD1cR.NRKTVBeta'], /^nrk( tv)?$/i],
+    tv2: [['PyZfkXAf88.tv2sumoTizen'], /^tv ?2( play| sumo)?$/i],
+    viaplay: [['niYSnzL6h1.Viaplay'], /^viaplay$/i],
+    vgtv: [[], /^vg ?tv$/i],
+    hulu: [[], /^hulu$/i],
+    paramount: [[], /^paramount(\+| ?plus)$/i],
+    peacock: [[], /^peacock( tv)?$/i],
+    nfl: [[], /^nfl\+?$/i],
+    globoplay: [['org.tizen.globoplayapp'], /^globoplay$/i],
+    hotstar: [[], /^(jio ?hotstar|(disney\+ )?hotstar)$/i],
+    crunchyroll: [[], /^crunchyroll$/i],
+    skyshowtime: [[], /^skyshowtime$/i],
+    jellyfin: [['AprZAARz4r.Jellyfin'], /^jellyfin$/i],
+    spotify: [['rJeHak5zRg.Spotify'], /^spotify$/i]
+  };
 
   var installed = [];   // the TV's apps, from TV.apps()
 
-  /** The installed app for a service key, or null. */
+  /** The installed app for a key ('netflix'), or null: by its id, else by its whole name. */
   function appFor(key) {
-    for (var s = 0; s < SERVICES.length; s++) {
-      if (SERVICES[s][1] !== key) continue;
-      for (var i = 0; i < installed.length; i++) {
-        if (SERVICES[s][2].test(installed[i].id) || SERVICES[s][3].test(installed[i].title)) return installed[i];
-      }
-    }
+    var who = APPS.hasOwnProperty(key) ? APPS[key] : null, i;
+    for (i = 0; who && i < installed.length; i++) if (who[0].indexOf(installed[i].id) >= 0) return installed[i];
+    for (i = 0; who && i < installed.length; i++) if (who[1].test(installed[i].title)) return installed[i];
     return null;
+  }
+
+  /** The key of an app ('netflix'), by its id, else by its whole name; or ''. */
+  function keyOf(app) {
+    var k;
+    for (k in APPS) if (APPS[k][0].indexOf(app.id) >= 0) return k;
+    for (k in APPS) if (APPS[k][1].test(app.title)) return k;
+    return '';
   }
 
   /**
@@ -337,20 +367,24 @@ var Data = (function () {
     onChange: function (fn) { listeners.push(fn); },
     setApps: function (apps) { installed = apps; },
     appFor: appFor,
+    keyOf: keyOf,
+    /** A key Data knows an app for ('spotify'). */
+    isKey: function (key) { return APPS.hasOwnProperty(key); },
     /** The first of these services (Stasera's names) with its app on this TV: {key, name}, or null. */
     serviceFor: function (names) {
       for (var i = 0; i < names.length; i++) {
         var s = service(names[i]);
-        if (s && appFor(s[1])) return {key: s[1], name: s[4]};
+        if (s && appFor(s[1])) return {key: s[1], name: s[2]};
       }
       return null;
     },
     refresh: function () { refreshWeather(); },
     get weather() { return weather; },
     get weatherAt() { return weatherAt; },
-    /** A picture from a path in Stasera's answers. */
+    /** A picture from a path in Stasera's answers: a file name ('/abc.jpg'), else '' (AUG-1800). */
     image: function (path, size) {
-      return path ? Settings.get('staseraUrl').replace(/\/+$/, '') + '/tv/img/' + (size || 'w1280') + path : '';
+      return typeof path === 'string' && /^\/\w[\w.-]*$/.test(path)
+        ? Settings.get('staseraUrl').replace(/\/+$/, '') + '/tv/img/' + (size || 'w1280') + path : '';
     },
 
     /** Night at the location: from sunset to sunrise (the last forecast; without one, 6:00 and 18:00). */

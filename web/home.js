@@ -55,10 +55,19 @@
     return e;
   }
 
+  /**
+   * A picture's address as a CSS value (AUG-1800), or '' when it isn't one: a file in the app or an http(s) address.
+   * Every url() in CSS is made here. Quoted, with the characters that could end it percent-encoded, so an address
+   * from a service can't close it and add another picture with another host.
+   */
+  function cssUrl(url) {
+    if (typeof url !== 'string' || !/^(https?:\/\/[^\/\\]|[\w-]+\/)/.test(url)) return '';
+    return 'url("' + url.replace(/[\x00-\x20"'()\\\x7f]/g, escape) + '")';
+  }
+
   function sym(name, parent, size) {
     var s = el('span', 'sym', parent);
-    s.style.webkitMaskImage = 'url(symbols/' + name + '.png)';
-    s.style.maskImage = 'url(symbols/' + name + '.png)';
+    s.style.webkitMaskImage = s.style.maskImage = cssUrl('symbols/' + name + '.png');
     if (size) { s.style.width = size + 'px'; s.style.height = size + 'px'; }
     return s;
   }
@@ -83,27 +92,27 @@
   // MARK: - Apps: the Apps row ("the shelf" in Home Settings and config.properties)
 
   /**
-   * Apps with a brand of their own: key, app id, name on the TV, brand gradient, and for the services in the app
-   * library the names config.properties may give them (lowercase, without spaces or signs: "TV 2 Play" is "tv2play").
+   * Apps with a brand of their own: key (Data knows its app on the TV), brand gradient, and for the services in the
+   * app library the names config.properties may give them (lowercase, without spaces or signs: "TV 2 Play" is "tv2play").
    */
   var SHELF = [
-    ['netflix', /^netflix$/, /netflix/i, ['#0A0A0A', '#000000'], /^netflix$/],
-    ['youtube', /youtube/, /^youtube$/i, ['#1C1C1E', '#09090A'], /^youtube$/],
-    ['prime', /^amazon$|primevideo$|AmazonIgnition/, /prime video|amazon/i, ['#2AA8FF', '#0A68D4'], /^(amazon)?prime(video)?$|^amazon$/],
-    ['disney', /disney/i, /disney/i, ['#173584', '#08143F'], /^disney(plus)?$/],
-    ['max', /hbo|wbd|BeamCTV/, /^(hbo )?max$|hbo max/i, ['#5C30E8', '#221684'], /^(hbo)?max$|^hbo$/],
-    ['appletv', /appletv|apple\.tv|aria-video/, /apple tv/i, ['#1C1C1E', '#000000'], /^apple(tv)?(plus)?$/],
-    ['nrk', /nrk/i, /^nrk/i, ['#13253F', '#07101E'], /^nrk(tv)?$/],
-    ['tv2', /tv2/i, /^tv ?2/i, ['#2440E6', '#0B1A8C'], /^tv2(play)?$/],
-    ['viaplay', /viaplay/i, /viaplay/i, ['#E8175D', '#7A0B4E'], /^viaplay$/],
-    ['vgtv', /vgtv/i, /^vg ?tv/i, ['#E11F26', '#8E0F13'], /^vg(tv)?$/],
-    ['hulu', /^hulu/, /hulu/i, ['#1CE783', '#0B8F4E']],
-    ['paramount', /paramount|cbs/, /paramount/i, ['#0064FF', '#002A86']],
-    ['peacock', /peacock/, /peacock/i, ['#1C1C1E', '#000000']],
-    ['nfl', /nfl/, /^nfl/i, ['#013369', '#00163D']],
-    ['globoplay', /globoplay/, /globoplay/i, ['#FF8A1F', '#FF2D5A']],
-    ['jellyfin', /jellyfin/i, /jellyfin/i, ['#AA5CC3', '#00A4DC']],
-    ['spotify', /spotify/, /spotify/i, ['#1DB954', '#0F7A36']]
+    ['netflix', ['#0A0A0A', '#000000'], /^netflix$/],
+    ['youtube', ['#1C1C1E', '#09090A'], /^youtube$/],
+    ['prime', ['#2AA8FF', '#0A68D4'], /^(amazon)?prime(video)?$|^amazon$/],
+    ['disney', ['#173584', '#08143F'], /^disney(plus)?$/],
+    ['max', ['#5C30E8', '#221684'], /^(hbo)?max$|^hbo$/],
+    ['appletv', ['#1C1C1E', '#000000'], /^apple(tv)?(plus)?$/],
+    ['nrk', ['#13253F', '#07101E'], /^nrk(tv)?$/],
+    ['tv2', ['#2440E6', '#0B1A8C'], /^tv2(play)?$/],
+    ['viaplay', ['#E8175D', '#7A0B4E'], /^viaplay$/],
+    ['vgtv', ['#E11F26', '#8E0F13'], /^vg(tv)?$/],
+    ['hulu', ['#1CE783', '#0B8F4E']],
+    ['paramount', ['#0064FF', '#002A86']],
+    ['peacock', ['#1C1C1E', '#000000']],
+    ['nfl', ['#013369', '#00163D']],
+    ['globoplay', ['#FF8A1F', '#FF2D5A']],
+    ['jellyfin', ['#AA5CC3', '#00A4DC']],
+    ['spotify', ['#1DB954', '#0F7A36']]
   ];
   // The app library without apps in config.properties or a choice on the TV, those of them that are installed.
   var LIBRARY = ['appletv', 'tv2', 'viaplay', 'netflix', 'youtube', 'max', 'disney', 'nrk', 'prime', 'vgtv'];
@@ -111,16 +120,8 @@
   var FEW_APPS = 8;
 
   function shelfKey(app) {
-    for (var i = 0; i < SHELF.length; i++) if (SHELF[i][1].test(app.id) || SHELF[i][2].test(app.title)) return SHELF[i];
-    return null;
-  }
-
-  /** The installed app for a SHELF key ('youtube'), or null. */
-  function appByKey(key) {
-    for (var i = 0; i < apps.length; i++) {
-      var k = shelfKey(apps[i]);
-      if (k && k[0] === key) return apps[i];
-    }
+    var key = Data.keyOf(app);
+    for (var i = 0; key && i < SHELF.length; i++) if (SHELF[i][0] === key) return SHELF[i];
     return null;
   }
 
@@ -273,8 +274,8 @@
   /** An app's face: its logo on its brand color (or its name, when the icon can't be read). */
   function face(app, box, wordSize) {
     var k = shelfKey(app);
-    var top = k ? k[3][0] : app.color ? darken(app.color, 0.92) : '#2A2A2E';
-    var bottom = k ? k[3][1] : app.color ? darken(app.color, 0.62) : '#161618';
+    var top = k ? k[1][0] : app.color ? darken(app.color, 0.92) : '#2A2A2E';
+    var bottom = k ? k[1][1] : app.color ? darken(app.color, 0.62) : '#161618';
     paint(box, top, bottom);
     var word = el('div', 'word', box, app.title);
     if (wordSize) word.style.fontSize = wordSize + 'px';
@@ -303,11 +304,13 @@
   function wantedApp(name, taken) {
     var plain = name.replace(/[^a-z0-9]/g, ''), i;
     for (i = 0; plain && i < SHELF.length; i++) {
-      if (SHELF[i][4] && SHELF[i][4].test(plain)) {
-        var a = appByKey(SHELF[i][0]);
+      if (SHELF[i][2] && SHELF[i][2].test(plain)) {
+        var a = Data.appFor(SHELF[i][0]);
         return a && taken.indexOf(a) < 0 ? a : null;
       }
     }
+    // Any other service by its key: its id first, then its whole name (AUG-1800), never part of another app's name.
+    if (Data.isKey(plain)) { a = Data.appFor(plain); return a && taken.indexOf(a) < 0 ? a : null; }
     for (i = 0; i < apps.length; i++) {
       var id = apps[i].id.toLowerCase(), title = apps[i].title.toLowerCase();
       if ((id === name || title.indexOf(name) >= 0) && taken.indexOf(apps[i]) < 0) return apps[i];
@@ -326,14 +329,14 @@
     else {
       var names = WANTED.length ? WANTED : LIBRARY;
       for (i = 0; i < names.length; i++) {
-        a = WANTED.length ? wantedApp(names[i], out) : appByKey(names[i]);
+        a = WANTED.length ? wantedApp(names[i], out) : Data.appFor(names[i]);
         if (a && out.indexOf(a) < 0) out.push(a);
       }
       if (!out.length) out = apps.slice(0, FEW_APPS);
     }
     shelf = out;
     others = apps.filter(function (x) { return shelf.indexOf(x) < 0; });
-    ytShelf = byIds(Prefs.youtubeShelf()) || [appByKey('youtube')].filter(Boolean);
+    ytShelf = byIds(Prefs.youtubeShelf()) || [Data.appFor('youtube')].filter(Boolean);
   }
 
   /** The installed apps of a list of ids, in its order; null without a list. */
@@ -500,7 +503,7 @@
 
   /** A video's picture (big: the largest YouTube has); the sample videos are drawn in their channel's color. */
   function videoArt(v, big) {
-    if (!v.color) return 'url(' + (big ? v.picture || v.thumb : v.thumb) + ')';
+    if (!v.color) return cssUrl(big ? v.picture || v.thumb : v.thumb);
     return 'linear-gradient(135deg, ' + v.color + ', ' + darken(v.color, 0.3) + ')';
   }
 
@@ -511,7 +514,7 @@
 
   /** Opens a video in YouTube; the samples have no real id and open the app. */
   function launchVideo(v) {
-    var app = appByKey('youtube');
+    var app = Data.appFor('youtube');
     if (!app) { toast(trf("{title} isn't on any app on this TV.", {title: v.title})); return; }
     HA.opening(app, {title: v.title, kind: 'video'});
     TV.deepLink(app.id, 'youtube', {videoId: v.id}, function (ok) {
@@ -733,7 +736,7 @@
    * drawn picture (a CSS gradient) instead.
    */
   function ambient(path, bg) {
-    var url = bg || (path ? 'url(' + image(path, 'w300') + ')' : '');
+    var url = bg || cssUrl(image(path, 'w300'));
     setClass($('ambient'), 'on', !!url && !(cinema() && calmMode()));
     if (url === ambUrl) return;
     ambUrl = url;
@@ -746,7 +749,7 @@
   }
 
   function shot(path, bg) {
-    var url = bg || (path ? 'url(' + image(path, 'w1280') + ')' : '');
+    var url = bg || cssUrl(image(path, 'w1280'));
     if (url === shotUrl) return;
     shotUrl = url;
     var next = $('shot' + (1 - shotOn)), cur = $('shot' + shotOn);
@@ -874,7 +877,7 @@
 
   function cardImage(c, url) {
     var i = el('div', 'img', c);
-    if (url) i.style.backgroundImage = 'url(' + url + ')';
+    if (url) i.style.backgroundImage = cssUrl(url);
     return i;
   }
 
@@ -1153,7 +1156,7 @@
   function featureTile(item, kicker) {
     var t = tile(112, 300, 1040, 440, 'feature', function () { openTitle(item); }, item);
     var img = el('div', 'feat-img', t);
-    img.style.backgroundImage = 'url(' + image(wide(item, !!item.logoPath), 'w1280') + ')';
+    img.style.backgroundImage = cssUrl(image(wide(item, !!item.logoPath), 'w1280'));
     el('div', 'feat-shade', t);
     var text = el('div', 'feat-text', t);
     el('div', 'kicker', text, kicker);
@@ -1260,7 +1263,7 @@
   function besideTile(x, y, item, kicker) {
     var t = tile(x, y, 632, 208, '', function () { openTitle(item); });
     var th = el('div', 'thumb', t);
-    th.style.backgroundImage = 'url(' + image(item.backdropPath || item.textlessBackdropPath, 'w780') + ')';
+    th.style.backgroundImage = cssUrl(image(item.backdropPath || item.textlessBackdropPath, 'w780'));
     var b = el('div', 'beside', t);
     el('div', 'label', b, kicker);
     el('div', 't', b, item.title);
@@ -2092,7 +2095,7 @@
   /** The cover, or Spotify's green where there's none (the sample). */
   function spotifyArt(n, small) {
     var url = n && (small ? n.thumb || n.picture : n.picture || n.thumb);
-    return url ? 'url(' + url + ')' : 'linear-gradient(135deg, #1DB954, #0F7A36)';
+    return cssUrl(url) || 'linear-gradient(135deg, #1DB954, #0F7A36)';
   }
 
   function clock(ms) { return duration(Math.floor(ms / 1000)); }
@@ -2547,7 +2550,7 @@
   }
 
   function playTrailer(it) {
-    var app = appByKey('youtube');
+    var app = Data.appFor('youtube');
     if (!app) { toast(tr("There's no YouTube app on this TV.")); return; }
     HA.opening(app, {title: it.title, kind: 'trailer'});
     TV.deepLink(app.id, 'youtube', {videoId: it.trailerKey}, function (ok) {
@@ -2638,8 +2641,8 @@
   function renderTitle(box) {
     var it = page.item, app = appOf(it), next = nextOf(it), i;
     var path = wide(it, !!it.logoPath);
-    if (path) el('div', 'art', box).style.backgroundImage = 'url(' + image(path, 'w1280') + ')';
-    else if (it.posterPath) el('div', 'bigposter', box).style.backgroundImage = 'url(' + image(it.posterPath, 'w500') + ')';
+    if (path) el('div', 'art', box).style.backgroundImage = cssUrl(image(path, 'w1280'));
+    else if (it.posterPath) el('div', 'bigposter', box).style.backgroundImage = cssUrl(image(it.posterPath, 'w500'));
     el('div', 'shade', box);
     el('div', 'dim', box);
     var scroll = el('div', 'scroll', box), top = el('div', 'top', scroll), c = el('div', 'content', top);
@@ -2740,7 +2743,7 @@
   function renderPerson(box) {
     var p = page.person, i;
     var photo = el('div', 'photo', box);
-    if (p.profilePath) photo.style.backgroundImage = 'url(' + image(p.profilePath, 'h632') + ')';
+    if (p.profilePath) photo.style.backgroundImage = cssUrl(image(p.profilePath, 'h632'));
     else el('div', 'initials', photo, initials(p.name));
     var c = el('div', 'content', box);
     el('div', 'kicker', c, departmentLabel(p.knownForDepartment));
@@ -4154,7 +4157,7 @@
       var p = photos.length ? photos[saverIndex++ % photos.length] : null;
       var back = front === a ? b : a;
       if (p) {
-        back.style.backgroundImage = 'url(' + Data.image(p.backdrop, 'original') + ')';
+        back.style.backgroundImage = cssUrl(Data.image(p.backdrop, 'original'));
         transform(back, 'scale(1.0)');
         clock.lastChild.textContent = p.title;
         setTimeout(function () {

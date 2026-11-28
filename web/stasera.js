@@ -315,7 +315,7 @@ var Stasera = (function () {
   function service(item) {
     if (!item) return null;
     var names = list(item.providers).concat(list(item.networks)).filter(function (n) { return typeof n === 'string'; });
-    for (var i = 0; i < names.length; i++) if (ALIAS[names[i]]) names[i] = ALIAS[names[i]];
+    for (var i = 0; i < names.length; i++) if (ALIAS.hasOwnProperty(names[i])) names[i] = ALIAS[names[i]];
     return Data.serviceFor(names);
   }
 

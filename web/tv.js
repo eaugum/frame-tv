@@ -95,8 +95,8 @@ var TV = (function () {
           if (out.some(function (x) { return x.id === id; })) return;
           try { out.push(samsungApp(window.tizen.application.getAppInfo(id))); } catch (e) {}
         });
-        // The built-in Netflix stays only when the store's Netflix isn't installed.
-        var store = out.some(function (x) { return /\.Netflix$/.test(x.id); });
+        // The built-in Netflix stays only when the store's Netflix isn't installed (its id: another app's can't hide it).
+        var store = out.some(function (x) { return x.id === 'RN1MCdNq8t.Netflix'; });
         if (store) out = out.filter(function (x) { return x.id.indexOf('org.tizen.netflix') !== 0; });
         // Smart Hub keeps its own order, which isn't readable: the same alphabetical order as All Apps elsewhere.
         out.sort(function (x, y) { var a = x.title.toLowerCase(), b = y.title.toLowerCase(); return a < b ? -1 : a > b ? 1 : 0; });
@@ -164,16 +164,20 @@ var TV = (function () {
   // Tried on The Frame (Tizen 6.5) in October 2026: Netflix, Disney+, Max, NRK TV and TV 2 Play open only the app
   // whatever they're sent. A cold start stops at the profile picker and drops the title; once past it, it opens.
   var RESUME = 'http://samsung.com/appcontrol/operation/eden_resume';
+  // Each id is checked whole (AUG-1800): anything else just opens the app.
   var RECIPES = {
     prime: function (ids) {
       // Only the GTI opens a title; the 26-character ids Wikidata also has don't.
-      return /^amzn1\.dv\.gti\./.test(ids.primeVideo || '') ? ids.primeVideo : null;
+      var id = ids.primeVideo;
+      return typeof id === 'string' && /^amzn1\.dv\.gti\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : null;
     },
     appletv: function (ids, kind) {
-      return ids.appleTv ? 'https://tv.apple.com/' + (kind === 'movie' ? 'movie' : 'show') + '/' + ids.appleTv : null;
+      var id = ids.appleTv;
+      return typeof id === 'string' && /^umc\.cmc\.[a-z0-9]+$/.test(id)
+        ? 'https://tv.apple.com/' + (kind === 'movie' ? 'movie' : 'show') + '/' + id : null;
     },
     youtube: function (ids, kind, item) {
-      return /^[\w-]{11}$/.test(item.videoId || '') ? 'v=' + item.videoId : null;
+      return typeof item.videoId === 'string' && /^[\w-]{11}$/.test(item.videoId) ? 'v=' + item.videoId : null;
     }
   };
 
