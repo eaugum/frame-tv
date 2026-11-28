@@ -46,6 +46,9 @@ tizen/make-certificate.sh
 ```
 
 It asks for your name and a password, and makes the profile `frametv`.
+The password is at least 8 characters and is taken exactly as you type it. The file is kept to your user (mode 0600).
+Tizen's tool only takes the password as an argument, so it is visible in the process list to other users of the Mac
+while the script runs; on a Mac you use alone that is no one.
 
 **Keep `tizen-studio-data/keystore/author/frametv.p12` and the password safe**, in a password manager for instance.
 Every update has to be signed with the same certificate. Without it, the app has to be removed first, and everything set
