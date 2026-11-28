@@ -1441,12 +1441,16 @@
     var a = nodes[cur].getBoundingClientRect(), best = -1, bestScore = 1e9;
     for (var i = 0; i < nodes.length; i++) {
       if (i === cur) continue;
-      var b = nodes[i].getBoundingClientRect(), main = 0, side = 0;
-      if (dir === 'right') { if (b.left < a.right - 4) continue; main = b.left - a.right; side = Math.abs((b.top + b.bottom) - (a.top + a.bottom)) / 2; }
-      if (dir === 'left') { if (b.right > a.left + 4) continue; main = a.left - b.right; side = Math.abs((b.top + b.bottom) - (a.top + a.bottom)) / 2; }
-      if (dir === 'down') { if (b.top < a.bottom - 4) continue; main = b.top - a.bottom; side = Math.abs((b.left + b.right) - (a.left + a.right)) / 2; }
-      if (dir === 'up') { if (b.bottom > a.top + 4) continue; main = a.top - b.bottom; side = Math.abs((b.left + b.right) - (a.left + a.right)) / 2; }
-      var score = main + side * 2;
+      var b = nodes[i].getBoundingClientRect(), main = 0, across = dir === 'left' || dir === 'right';
+      if (dir === 'right') { if (b.left < a.right - 4) continue; main = b.left - a.right; }
+      if (dir === 'left') { if (b.right > a.left + 4) continue; main = a.left - b.right; }
+      if (dir === 'down') { if (b.top < a.bottom - 4) continue; main = b.top - a.bottom; }
+      if (dir === 'up') { if (b.bottom > a.top + 4) continue; main = a.top - b.bottom; }
+      // Sideways: the gap between the two (0 when they overlap, so a wide tile reaches the half-width one right under
+      // it, not a wide one further down), then how far apart their middles are to choose between those that overlap.
+      var gap = across ? Math.max(0, b.top - a.bottom, a.top - b.bottom) : Math.max(0, b.left - a.right, a.left - b.right);
+      var mid = across ? Math.abs((b.top + b.bottom) - (a.top + a.bottom)) / 2 : Math.abs((b.left + b.right) - (a.left + a.right)) / 2;
+      var score = main + gap * 2 + mid * 0.1;
       if (score < bestScore) { bestScore = score; best = i; }
     }
     return best;

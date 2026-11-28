@@ -103,3 +103,43 @@ test('the browser preview has sample curtains', () => {
   assert.ok(app.eval('HA.sample()'));
   assert.equal(app.eval("HA.group('covers').length"), 3);
 });
+
+test('↓ from a lone light reaches the curtains under it, not the guest network further down', (t) => {
+  // The harness has no layout: here tiles get their box from the left, top, width and height home.js gives them.
+  const {Element} = require('./dom');
+  const before = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function () {
+    const n = (k) => parseFloat(this.style[k]) || 0;
+    const left = n('left'), top = n('top'), width = n('width'), height = n('height');
+    return {left, top, right: left + width, bottom: top + height, width, height, x: left, y: top};
+  };
+  t.after(() => { Element.prototype.getBoundingClientRect = before; });
+
+  const app = loadApp({config: {homeAssistant: true, homeAssistantUrl: 'http://ha.test:8123',
+    homeAssistantToken: 'DUMMY-ha-token', homeAssistantLights: ['light.one'], homeAssistantCovers: COVERS.slice(0, 2),
+    homeAssistantGuestWifi: ['switch.guest']}});
+  const sock = app.sockets[0];
+  sock.readyState = 1;
+  sock.onmessage({data: JSON.stringify({type: 'auth_required'})});
+  sock.onmessage({data: JSON.stringify({type: 'auth_ok'})});
+  const sub = JSON.parse(sock.sent.find((s) => /subscribe_entities/.test(s)));
+  sock.onmessage({data: JSON.stringify({type: 'event', id: sub.id, event: {a: {
+    'light.one': {s: 'on', a: {friendly_name: 'One'}, lc: 1},
+    'cover.plisse': {s: 'open', a: {current_position: 100, supported_features: 15}, lc: 1},
+    'cover.lamell': {s: 'open', a: {current_position: 100, supported_features: 191}, lc: 1},
+    'switch.guest': {s: 'on', a: {}, lc: 1}
+  }}})});
+  sock.onmessage({data: JSON.stringify({type: 'result', id: sub.id, success: true, result: null})});
+  app.advance(1000);
+  openTab(app);
+  const focus = () => app.eval("(function () { var p = document.querySelectorAll('.tile.focus'); return p.length ? p[0].textContent : ''; })()");
+  assert.match(focus(), /One/, 'starts on the light');
+  app.key('down');
+  assert.match(focus(), /Curtain.*Plissé/);
+  app.key('right');
+  assert.match(focus(), /Curtain.*lamell/i);
+  app.key('down');
+  assert.match(focus(), /Guest Wi-Fi/);
+  app.key('up');
+  assert.match(focus(), /Curtain/);
+});
