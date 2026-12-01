@@ -1,0 +1,74 @@
+#!/bin/sh
+# Fake sqlite3: the real sqlite3 ($FAKE_SQLITE3) on the fake TV's two databases, logged and with faults. An allow-list
+# of what the TV scripts send, everything else refused (exit 99):
+#   sqlite3 [-readonly] [-bail] [-separator S] DB [SQL]     SQL on the command line or, without it, on stdin
+#   DB   the fake TV's registry or web app database, not a link
+#   SQL  statements of the kinds the scripts use: SELECT and UPDATE on their tables and columns (json_extract,
+#        json_set, json_valid), BEGIN IMMEDIATE, COMMIT, PRAGMA quick_check. Quoted strings are values; outside them
+#        only words from that list, numbers, spaces and , = ( ) ; (no comments, no dots: no dot-commands either).
+# The harness sets up its databases with Python's sqlite3, not through this.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+FAKE_NAME=sqlite3
+
+# Sets db and sql_arg (1 when the SQL is an argument); refuses any other form.
+parse() {
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -readonly|-bail) shift;;
+            -separator) [ $# -ge 2 ] || fake_refuse "-separator without a value"; shift 2;;
+            -*) fake_refuse "option $1";;
+            *) break;;
+        esac
+    done
+    case $# in
+        1) sql_arg=;;
+        2) sql_arg=1;;
+        *) fake_refuse "anything but one database and at most one SQL argument after the options";;
+    esac
+    db=$1
+    case $db in
+        "$FAKE_ROOT/opt/dbspace/.pkgmgr_parser.db"|"$FAKE_ROOT/opt/dbspace/.webappservice.db") ;;
+        *) fake_refuse "$db: not one of the fake TV's two databases (outside the fake TV, $FAKE_ROOT)";;
+    esac
+    [ ! -L "$db" ] || fake_refuse "$db: a link"
+}
+
+allowed_sql() {
+    printf '%s\n' "$1" | awk '
+        { s = s $0 " " }                           # lines joined: this awk mishandles a newline in a string
+        END {
+            gsub(/\047[^\047]*\047/, " ", s)        # quoted values
+            if (s ~ /[^A-Za-z0-9_ \t\r,=();]/) exit 1
+            split("select from where and is update set json_extract json_set json_valid value name " \
+                  "package_app_info wasconfigtable app_id app_disable app_onboot app_autorestart", v, " ")
+            for (i in v) ok[v[i]] = 1
+            n = split(s, st, ";")
+            for (i = 1; i <= n; i++) {
+                t = tolower(st[i]); gsub(/[^a-z0-9_]+/, " ", t)
+                m = split(t, w, " ")
+                if (m == 0) continue
+                if (w[1] == "pragma") { if (m != 2 || w[2] != "quick_check") exit 1; continue }
+                if (w[1] == "begin") { if (m != 2 || w[2] != "immediate") exit 1; continue }
+                if (w[1] == "commit") { if (m != 1) exit 1; continue }
+                if (w[1] != "select" && w[1] != "update") exit 1
+                for (j = 1; j <= m; j++) if (!(w[j] in ok) && w[j] !~ /^[0-9]+$/) exit 1
+            }
+        }'
+}
+
+parse "$@"
+if [ -n "$sql_arg" ]; then
+    eval "sql=\${$#}"
+    fake_call sqlite3 "$*" "$@"
+    allowed_sql "$sql" || fake_refuse "SQL that isn't what the TV scripts send"
+    "$FAKE_SQLITE3" "$@"; status=$?
+else
+    stdin=$FAKE_STATE/sqlite3-stdin.$$
+    cat > "$stdin" || fake_end 1
+    sql=$(cat "$stdin")
+    fake_call sqlite3 "$* $sql" "$@" "<stdin: $sql"
+    allowed_sql "$sql" || { rm -f "$stdin"; fake_refuse "SQL that isn't what the TV scripts send"; }
+    "$FAKE_SQLITE3" "$@" < "$stdin"; status=$?
+    rm -f "$stdin"
+fi
+fake_end $status

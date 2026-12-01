@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake sdb: connect, devices (the fake TV on $FAKE_TV_IP:26101) and kill-server. No network.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call sdb "$*" "$@"
+case ${1:-} in
+    connect) echo "connected to ${2:-}"; fake_end 0;;
+    devices) printf 'List of devices attached\n%s:26101\tdevice\tFAKE-FRAME\n' "$FAKE_TV_IP"; fake_end 0;;
+    kill-server) fake_end 0;;
+esac
+echo "fake sdb: '$*' is not modelled" >&2
+fake_end 1

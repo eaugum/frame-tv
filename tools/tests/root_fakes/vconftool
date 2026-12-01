@@ -1,0 +1,52 @@
+#!/bin/sh
+# Fake vconftool: get KEY | set [-f] -t TYPE KEY VALUE. One file per key under $FAKE_STATE/vconf, holding "TYPE VALUE".
+# get prints what the TV's prints: "KEY, value = VALUE (TYPE)"; with FAKE_VCONF_BOOLS=words a bool shows as True/False,
+# as some firmware prints it.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call vconftool "$*" "$@"
+
+# A key is db/, memory/ or file/ and then plain segments: no "..", ".", empty segments or odd characters.
+check_key() {
+    case $1 in db/?*|memory/?*|file/?*) ;; *) echo "vconftool: bad key $1" >&2; fake_end 1;; esac
+    case /$1/ in *//*|*/./*|*/../*|*[!A-Za-z0-9_./-]*) fake_refuse "key $1";; esac
+}
+
+case ${1:-} in
+get)
+    [ $# = 2 ] || { echo 'vconftool get: needs KEY' >&2; fake_end 1; }
+    key=$2; check_key "$key"; f=$FAKE_STATE/vconf/$key
+    if [ ! -f "$f" ]; then echo "Error: key $key does not exist" >&2; fake_end 1; fi
+    read -r type value < "$f"
+    case ${FAKE_VCONF_BOOLS:-}:$type:$value in words:bool:1) value=True;; words:bool:0) value=False;; esac
+    echo "$key, value = $value ($type)"
+    fake_end 0;;
+set)
+    shift; force=; type=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -f) force=1; shift;;
+            -t) type=$2; shift 2;;
+            -u|-g|-s) shift 2;;
+            -*) echo "vconftool: unknown option $1" >&2; fake_end 1;;
+            *) break;;
+        esac
+    done
+    [ $# = 2 ] || { echo 'vconftool set: needs KEY VALUE' >&2; fake_end 1; }
+    key=$1 value=$2
+    check_key "$key"; f=$FAKE_STATE/vconf/$key
+    case $type:$value in
+        bool:0|bool:1|string:*) ;;
+        int:|int:*[!0-9-]*) echo "vconftool: $value is not an int" >&2; fake_end 1;;
+        int:*) ;;
+        bool:*) echo "vconftool: $value is not a bool (0 or 1)" >&2; fake_end 1;;
+        *) echo "vconftool: unknown type '$type'" >&2; fake_end 1;;
+    esac
+    if [ -f "$f" ] && [ -z "$force" ]; then
+        read -r was _ < "$f"
+        [ "$was" = "$type" ] || { echo "vconftool: $key is $was, not $type (use -f)" >&2; fake_end 1; }
+    fi
+    mkdir -p "$(dirname "$f")" && printf '%s %s\n' "$type" "$value" > "$f"
+    fake_end $?;;
+*)
+    echo "vconftool: '${1:-}' is not modelled" >&2; fake_end 1;;
+esac

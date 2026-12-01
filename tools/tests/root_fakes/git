@@ -1,0 +1,12 @@
+#!/bin/sh
+# Fake git for root.sh prepare: frame-privacy and quiet-tizen are at their pinned commits ($FAKE_FP_COMMIT,
+# $FAKE_QT_COMMIT) and the runtime-check patch is already applied. Anything else is not modelled.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call git "$*" "$@"
+case "$*" in
+    "-C "*"/frame-privacy rev-parse HEAD") echo "$FAKE_FP_COMMIT"; fake_end 0;;
+    "-C "*"/quiet-tizen rev-parse HEAD") echo "$FAKE_QT_COMMIT"; fake_end 0;;
+    "apply --reverse --check "*) fake_end 0;;
+esac
+echo "fake git: '$*' is not modelled" >&2
+fake_end 1

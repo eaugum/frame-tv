@@ -1,0 +1,64 @@
+#!/bin/sh
+# Fake systemctl for one unit at a time. State per unit in $FAKE_STATE/systemd/UNIT/: active (active|inactive|failed),
+# enabled (what is-enabled prints when not masked), mask (masked-runtime|masked, while masked), unit (the unit file, with
+# the TV's paths; cat shows it through the same path redirection as the scripts, and start honours its
+# ConditionPathExists=!PATH inside the fake TV).
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call systemctl "$*" "$@"
+runtime=; verb=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --runtime) runtime=1; shift;;
+        --no-block|--quiet|-q|--no-pager) shift;;
+        -*) echo "systemctl: option $1 is not modelled" >&2; fake_end 1;;
+        *) if [ -z "$verb" ]; then verb=$1; shift; else break; fi;;
+    esac
+done
+[ $# = 1 ] || { echo "systemctl: one unit at a time here (got $#)" >&2; fake_end 1; }
+# A unit is a plain name: no "/", no "..", nothing that could lead out of $FAKE_STATE/systemd.
+case $1 in ''|.*|*..*|*[!A-Za-z0-9@._:-]*) fake_refuse "unit name '$1'";; esac
+u=$1 d=$FAKE_STATE/systemd/$1
+known() { [ -d "$d" ]; }
+case $verb in
+is-active)
+    if known; then a=$(cat "$d/active"); else a=inactive; fi
+    echo "$a"; [ "$a" = active ] && fake_end 0; fake_end 3;;
+is-enabled)
+    known || { echo "Failed to get unit file state for $u: No such file or directory" >&2; fake_end 1; }
+    if [ -f "$d/mask" ]; then cat "$d/mask"; fake_end 1; fi
+    cat "$d/enabled"; fake_end 0;;
+cat)
+    known && [ -f "$d/unit" ] || { echo "No files found for $u." >&2; fake_end 1; }
+    echo "# /usr/lib/systemd/system/$u"
+    sed -E -f "$FAKE_STATE/redirect.sed" "$d/unit"; fake_end 0;;
+mask)
+    mkdir -p "$d" || fake_end 1
+    [ -f "$d/active" ] || echo inactive > "$d/active" || fake_end 1
+    [ -f "$d/enabled" ] || echo static > "$d/enabled" || fake_end 1
+    if [ -n "$runtime" ]; then echo masked-runtime > "$d/mask"; else echo masked > "$d/mask"; fi
+    fake_end $?;;
+unmask)
+    if [ -f "$d/mask" ]; then
+        if [ -n "$runtime" ] && [ "$(cat "$d/mask")" = masked-runtime ]; then rm -f "$d/mask" || fake_end 1
+        elif [ -z "$runtime" ] && [ "$(cat "$d/mask")" = masked ]; then rm -f "$d/mask" || fake_end 1; fi
+    fi
+    fake_end 0;;
+stop)
+    known || { echo "Failed to stop $u: Unit $u not loaded." >&2; fake_end 5; }
+    echo inactive > "$d/active"; fake_end $?;;
+start)
+    known || { echo "Failed to start $u: Unit $u not found." >&2; fake_end 5; }
+    [ -f "$d/mask" ] && { echo "Failed to start $u: Unit $u is masked." >&2; fake_end 1; }
+    # A failed condition leaves the unit inactive; start still succeeds.
+    stop_file=$(sed -n 's/^[[:space:]]*ConditionPathExists=!\(.*\)$/\1/p' "$d/unit" 2>/dev/null | head -1)
+    [ -z "$stop_file" ] || fake_plain_path "$stop_file" || fake_refuse "condition path $stop_file"
+    if [ -n "$stop_file" ] && [ -e "$FAKE_ROOT$stop_file" ]; then echo inactive > "$d/active"
+    else echo active > "$d/active"; fi
+    fake_end $?;;
+reset-failed)
+    known || { echo "Unit $u not loaded." >&2; fake_end 1; }
+    if [ "$(cat "$d/active")" = failed ]; then echo inactive > "$d/active" || fake_end 1; fi
+    fake_end 0;;
+*)
+    echo "systemctl: '$verb' is not modelled" >&2; fake_end 1;;
+esac

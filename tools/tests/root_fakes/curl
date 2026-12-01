@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake curl: no network in these tests.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call curl "$*" "$@"
+echo 'curl: no network in the root harness' >&2
+fake_end 7

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fake sleep: logged, returns at once so waits in the scripts cost nothing.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call sleep "$*" "$@"
+fake_end 0

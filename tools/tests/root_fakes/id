@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake id: the TV scripts run as root.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call id "$*" "$@"
+[ "$*" = -u ] && { echo 0; fake_end 0; }
+/usr/bin/id "$@"; fake_end $?

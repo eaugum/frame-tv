@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fake nc: root.sh's "nc -z ... HOST 26101" finds the fake TV listening. No network.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call nc "$*" "$@"
+fake_end 0

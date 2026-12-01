@@ -1,0 +1,32 @@
+#!/bin/sh
+# Fake /usr/bin/dotnet running Probe.dll: no argument prints the main operation as "home_result=0 home=APPID";
+# set-home APPID points it at APPID and, as on the tested firmware, moves startup_appid and booting_appid_backup too.
+# State: $FAKE_STATE/home. With $FAKE_STATE/probe.require (roottv's require_probe) it appends the sha256 of each
+# Probe.dll it runs to $FAKE_STATE/probe-runs, and when the file holds a hash, runs no other Probe.dll. A state write
+# that fails makes it fail.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call dotnet "$*" "$@"
+case ${1:-} in */Probe.dll) fake_inside "$1";; *) echo "dotnet: only Probe.dll is modelled" >&2; fake_end 1;; esac
+[ -f "$1" ] || { echo "The application to execute does not exist: '$1'." >&2; fake_end 145; }
+if [ -f "$FAKE_STATE/probe.require" ]; then
+    if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum < "$1"); else sum=$(shasum -a 256 < "$1"); fi
+    sum=${sum%% *}
+    echo "$sum" >> "$FAKE_STATE/probe-runs" || fake_end 1
+    want=$(cat "$FAKE_STATE/probe.require")
+    [ -z "$want" ] || [ "$want" = "$sum" ] || {
+        echo "dotnet: $1 is not the expected Probe.dll ($sum)" >&2; fake_end 1; }
+fi
+case ${2:-} in
+'')
+    echo "home_result=0 home=$(cat "$FAKE_STATE/home")"; fake_end 0;;
+set-home)
+    [ -n "${3:-}" ] || { echo 'set_result=-1'; fake_end 1; }
+    echo "$3" > "$FAKE_STATE/home" || fake_end 1
+    for k in startup_appid booting_appid_backup; do
+        mkdir -p "$FAKE_STATE/vconf/db/appfw" && printf 'string %s\n' "$3" > "$FAKE_STATE/vconf/db/appfw/$k" ||
+            fake_end 1
+    done
+    echo 'set_result=0'; fake_end 0;;
+*)
+    echo "dotnet Probe.dll: '$2' is not modelled" >&2; fake_end 1;;
+esac
