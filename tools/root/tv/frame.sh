@@ -105,7 +105,16 @@ vconf_unset() {
     vconf_err=$(vconftool get "$1" 2>&1 >/dev/null) && return 1
     printf '%s\n' "$vconf_err" | grep -Eqi 'not exist|not found|no such'
 }
-vconf_type() { vconftool get "$1" 2>/dev/null | sed -n 's/.* (\([A-Za-z0-9]*\))$/\1/p' | grep .; }
+# A preference's type as vconftool set -t takes it; the tested Frame prints Boolean or String, others lower case.
+vconf_type() {
+    case "$(vconftool get "$1" 2>/dev/null | sed -n 's/.* (\([A-Za-z0-9]*\))$/\1/p')" in
+        bool|Bool|Boolean|boolean) echo bool;;
+        string|String) echo string;;
+        int|Int|Integer|integer) echo int;;
+        double|Double) echo double;;
+        *) return 1;;
+    esac
+}
 # Some firmware shows bools as True/False.
 bool01() { case "$1" in True) echo 1;; False) echo 0;; *) echo "$1";; esac; }
 # Probe runs only as root.sh built it: before every run, $STATE must be a folder owned by root, and Probe.dll and its

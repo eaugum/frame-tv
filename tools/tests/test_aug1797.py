@@ -56,7 +56,9 @@ def run_all(tv, action, scripts=SCRIPTS):
 def old_record(tv):
     """original.txt as the earlier originals.sh writes it for this fake TV's values as they are now."""
     lines = ['app %s %s' % (a, tv.app(a) or 'missing') for a in APPS]
-    lines += ['pref %s %s' % (k, tv.pref(k)) for k, _, _ in PREFS]
+    words = {'1': 'True', '0': 'False'}   # bools as vconftool shows them on the tested Frame
+    lines += ['pref %s %s' % (k, tv.pref(k) if tv.plain_vconf or t != 'bool' else words[tv.pref(k)])
+              for k, t, _ in PREFS]
     lines.append('preload - %s' % tv.preload())
     lines += ['stop %s %s %s %s' % (u, m, 'present' if tv.marker(m) else 'absent', tv.unit(u)[0]) for u, m in STOPS]
     lines.append('home main %s' % tv.home())
@@ -370,6 +372,26 @@ def upgrade(shell):
         tv.cleanup()
 
 
+def vconf_formats(plain, fault=None):
+    """Record, apply and restore preferences with vconftool printing as the tested Frame does ('value = False
+    (Boolean)'), or in the lower-case form; fault: one for restore."""
+    tv = roottv.FakeTV(plain_vconf=plain)
+    try:
+        tv.put_probe()
+        out = {'initial': tv.snapshot(), 'shown': tv.sh('vconftool get %s' % VOICE).out}
+        assert tv.run('originals.sh').code == 0
+        out['original'] = tv.original()
+        out['apply'] = tv.run('privacy.sh', 'apply')
+        out['applied'] = tv.snapshot()
+        if fault:
+            tv.fault(*fault)
+        out['restore'] = tv.run('privacy.sh', 'restore')
+        out['restored'] = tv.snapshot()
+        return out
+    finally:
+        tv.cleanup()
+
+
 RUNS = {}
 
 
@@ -380,6 +402,10 @@ def setUpModule():
     for name, (script, action, applied, fault) in WRITES.items():
         RUNS[name] = roottv.background(tv_fault, script, action, fault, applied)
     RUNS['record'] = roottv.background(originals)
+    RUNS['vconf tv format'] = roottv.background(vconf_formats, False)
+    RUNS['vconf tv format, write fails'] = roottv.background(vconf_formats, False,
+                                                             ('vconftool', 'fail', 'set * %s *' % VOICE))
+    RUNS['vconf plain format'] = roottv.background(vconf_formats, True)
     for name, (prepare, fault) in NOT_RECORDED.items():
         RUNS['record, ' + name] = roottv.background(originals, prepare, fault)
     for shell in SHELLS:
@@ -545,6 +571,36 @@ class OtherFirmware(Checks):
                 r = self.cycle('preloadByCountry as ' + name)
                 self.assertIn('preload - %s\n' % recorded, r['original'])
                 self.assertIn(off, dict(r['applied']['was'])['RESERVED_18'])
+
+
+class VconfFormats(Checks):
+    """vconftool shows types as Boolean/String and bools as True/False on the tested Frame, lower-case elsewhere."""
+
+    def test_restore_puts_bools_back_as_the_tv_shows_them(self):
+        r = run('vconf tv format')
+        self.assertEqual(r['shown'], '%s, value = True (Boolean)\n' % VOICE)
+        self.assertIn('pref %s True\n' % VOICE, r['original'])
+        self.assertCode(r['apply'], 0, 'apply')
+        self.assertEqual(r['applied']['prefs'][VOICE], '0')
+        self.assertCode(r['restore'], 0, 'restore')
+        self.assertNotIn('SKIPPED', r['restore'].output)
+        self.assertIn('OK: privacy restore\n', r['restore'].out)
+        self.assertEqual(r['restored'], r['initial'])
+
+    def test_a_failed_write_in_that_form_is_not_ok(self):
+        r = run('vconf tv format, write fails')
+        self.assertCode(r['restore'], 1, 'restore')
+        self.assertIn('NOT OK: privacy restore', r['restore'].err)
+        self.assertIn('FAILED: writing %s failed' % VOICE, r['restore'].err)
+        self.assertEqual(r['restored']['prefs'][VOICE], '0')
+
+    def test_the_lower_case_form_still_works(self):
+        r = run('vconf plain format')
+        self.assertIn('(bool)', r['shown'])
+        self.assertIn('pref %s 1\n' % VOICE, r['original'])
+        self.assertCode(r['restore'], 0, 'restore')
+        self.assertNotIn('SKIPPED', r['restore'].output)
+        self.assertEqual(r['restored'], r['initial'])
 
 
 class StepC(Checks):

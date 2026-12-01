@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fake vconftool: get KEY | set [-f] -t TYPE KEY VALUE. One file per key under $FAKE_STATE/vconf, holding "TYPE VALUE".
-# get prints what the TV's prints: "KEY, value = VALUE (TYPE)"; with FAKE_VCONF_BOOLS=words a bool shows as True/False,
-# as some firmware prints it.
+# get prints what the TV's prints: "KEY, value = VALUE (TYPE)", by default as the tested Frame does: the type as
+# Boolean, String, Integer or Double and a bool as True/False. FAKE_VCONF_FORMAT=plain prints the type as stored (bool,
+# string, int, double) and a bool as 0/1, or with FAKE_VCONF_BOOLS=words as True/False.
 case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
 fake_call vconftool "$*" "$@"
 
@@ -17,8 +18,15 @@ get)
     key=$2; check_key "$key"; f=$FAKE_STATE/vconf/$key
     if [ ! -f "$f" ]; then echo "Error: key $key does not exist" >&2; fake_end 1; fi
     read -r type value < "$f"
-    case ${FAKE_VCONF_BOOLS:-}:$type:$value in words:bool:1) value=True;; words:bool:0) value=False;; esac
-    echo "$key, value = $value ($type)"
+    shown=$type
+    if [ "${FAKE_VCONF_FORMAT:-tv}" = tv ]; then
+        case $type in bool) shown=Boolean;; string) shown=String;; int) shown=Integer;; double) shown=Double;; esac
+        words=words
+    else
+        words=${FAKE_VCONF_BOOLS:-}
+    fi
+    case $words:$type:$value in words:bool:1) value=True;; words:bool:0) value=False;; esac
+    echo "$key, value = $value ($shown)"
     fake_end 0;;
 set)
     shift; force=; type=

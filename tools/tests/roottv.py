@@ -226,16 +226,19 @@ def sha256(data):
 
 class FakeTV:
     """A fake TV in a temporary folder. shell: what runs the TV scripts (the TV has a POSIX sh). tv_scripts: the
-    folder whose frame.sh and scripts are copied in (tools/root/tv/). bool_words: vconftool shows bools as True/False,
-    as some firmware does.
+    folder whose frame.sh and scripts are copied in (tools/root/tv/). vconftool prints as the tested Frame does
+    ("value = False (Boolean)"); plain_vconf: the lower-case form instead ("value = 0 (bool)"), where bool_words makes
+    bools True/False.
 
     Every file the helpers below touch goes through guarded() (the _read, _write, _remove... methods): a TV script
     could have left a symlink in the folder, and the helpers run outside the sandbox."""
 
-    def __init__(self, shell='/bin/sh', tv_scripts=None, build=None, bool_words=False, _scripts_at=None):
+    def __init__(self, shell='/bin/sh', tv_scripts=None, build=None, bool_words=False, _scripts_at=None,
+                 plain_vconf=False):
         require_tools()
         self.shell = shell
         self.bool_words = bool_words
+        self.plain_vconf = plain_vconf
         self.probe_sums = None   # what put_probe() put on the TV, for run() to send as root.sh does
         self.dir = make_temp()
         try:
@@ -358,6 +361,8 @@ class FakeTV:
                'FAKE_TV_SCRIPTS': self.scripts, 'FAKE_TV_IP': '127.0.0.1', 'FAKE_WRITABLE': ':'.join(self.writable())}
         if self.bool_words:
             env['FAKE_VCONF_BOOLS'] = 'words'
+        if self.plain_vconf:
+            env['FAKE_VCONF_FORMAT'] = 'plain'
         env.update(extra)
         return env
 
@@ -748,7 +753,7 @@ class FakeRootSh(FakeTV):
     already built, without a record of what they were built from. root.sh runs unchanged; the real tools/root/work/ is
     never read (the sandbox denies it). The copy's tv/ is self.scripts, so set_list changes what root.sh sends."""
 
-    def __init__(self, shell='/bin/sh', build=None, bool_words=False):
+    def __init__(self, shell='/bin/sh', build=None, bool_words=False, plain_vconf=False):
         require_tools()
         self.repo = make_temp('roottv-repo-')
         try:
@@ -759,7 +764,8 @@ class FakeRootSh(FakeTV):
             shutil.copytree(os.path.join(TOOLS_ROOT, 'tv'), os.path.join(here, 'tv'))
             env_text = re.sub(r'(?m)^TV_IP=.*$', 'TV_IP=127.0.0.1', read(os.path.join(here, 'root.example.env')))
             write(os.path.join(here, 'root.local.env'), env_text)
-            super().__init__(shell, None, build, bool_words, _scripts_at=os.path.join(here, 'tv'))
+            super().__init__(shell, None, build, bool_words, _scripts_at=os.path.join(here, 'tv'),
+                             plain_vconf=plain_vconf)
         except BaseException:
             remove_temp(self.repo)
             raise

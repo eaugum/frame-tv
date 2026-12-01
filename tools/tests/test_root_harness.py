@@ -559,8 +559,9 @@ class TVScripts:
         initial = self.r['initial']
         for app in self.l['apps']:
             self.assertIn('app %s %s' % (app, initial['apps'][app]), lines)
-        for key, _, _ in self.l['prefs']:
-            self.assertIn('pref %s %s' % (key, initial['prefs'][key]), lines)
+        for key, type_, _ in self.l['prefs']:   # as vconftool shows it: bools as True/False on the tested Frame
+            value = initial['prefs'][key]
+            self.assertIn('pref %s %s' % (key, {'1': 'True', '0': 'False'}[value] if type_ == 'bool' else value), lines)
         self.assertIn('preload - true', lines)
         for unit, marker in self.l['stops']:
             self.assertIn('stop %s %s absent active' % (unit, marker), lines)
@@ -842,7 +843,7 @@ class FakeBasics(unittest.TestCase):
     def test_vconftool_set_stores_overwrites_and_checks(self):
         r = run('fake_basics')
         self.assertEqual(r['set'].code, 0, r['set'].output)
-        self.assertEqual(r['get'].out, 'db/test/number, value = 42 (int)\n')
+        self.assertEqual(r['get'].out, 'db/test/number, value = 42 (Integer)\n')   # the tested Frame's form
         self.assertEqual(r['stored'], '42')
         self.assertNotEqual(r['not an int'].code, 0)
         self.assertNotEqual(r['other type without -f'].code, 0)

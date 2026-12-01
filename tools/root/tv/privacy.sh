@@ -78,9 +78,12 @@ pref_put() {   # $1: key, $2: type, $3: the recorded value, $4: the value to wri
         return
     fi
     [ "$2" != bool ] || was=$(bool01 "$was")
-    case "$2:$was" in bool:0|bool:1|string:?*) ;;
-        *) now=$(vconf_value "$1"); [ "$2" != bool ] || now=$(bool01 "$now")
-           unusable "$1" "$3" "$now" "$(ours "$(printf '%s\n' "$PREFS" | sed -n "s#^$1 [^ ]* ##p")")"; return;;
+    case "$2:$was" in bool:0|bool:1|string:?*|int:?*|double:?*) ;;
+        *) # Our value is the one on PREFS; True/False count as 1/0 there, whatever type vconftool showed.
+           pref_off=$(printf '%s\n' "$PREFS" | sed -n "s#^$1 [^ ]* ##p")
+           now=$(vconf_value "$1")
+           case "$pref_off" in 0|1) now=$(bool01 "$now");; esac
+           unusable "$1" "$3" "$now" "$(ours "$pref_off")"; return;;
     esac
     set -- "$1" "$2" "${4:-$was}"
     vconftool set -f -t "$2" "$1" "$3" >/dev/null || { bad "writing $1 failed"; return; }
@@ -101,7 +104,7 @@ EOF
             [ -n "$key" ] || continue
             vconf_key "$key" || { skip "pref '$key': not a preference; left as it is"; continue; }
             if [ "$was" = unset ]; then pref_put "$key" - unset; continue; fi
-            type=$(vconf_type "$key") || { bad "could not read $key"; continue; }
+            type=$(vconf_type "$key") || { bad "could not read the type of $key"; continue; }
             pref_put "$key" "$type" "$was"
         done 3<<EOF
 $(recorded pref)
