@@ -341,7 +341,10 @@ async function stream(path, body, working, done) {
       log.scrollTop = log.scrollHeight;
     }
     const ok = /@@DONE\n$/.test(text);
-    status(ok ? done : 'It didn\'t finish: see the output.', ok ? 'good' : 'bad');
+    // root.sh's total when it left items as they are: that, not the plain "done".
+    var partly = ok && /^Done, except .*$/m.exec(text);
+    if (partly) status(partly[0]);
+    else status(ok ? done : 'It didn\'t finish: see the output.', ok ? 'good' : 'bad');
   } catch (e) {
     status(e.message, 'bad');
   }

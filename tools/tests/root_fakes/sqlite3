@@ -4,8 +4,9 @@
 #   sqlite3 [-readonly] [-bail] [-separator S] DB [SQL]     SQL on the command line or, without it, on stdin
 #   DB   the fake TV's registry or web app database, not a link
 #   SQL  statements of the kinds the scripts use: SELECT and UPDATE on their tables and columns (json_extract,
-#        json_set, json_valid), BEGIN IMMEDIATE, COMMIT, PRAGMA quick_check. Quoted strings are values; outside them
-#        only words from that list, numbers, spaces and , = ( ) ; (no comments, no dots: no dot-commands either).
+#        json_set, json_valid, json_type, json), BEGIN IMMEDIATE, COMMIT, PRAGMA quick_check. Quoted strings are
+#        values; outside them only words from that list, numbers, spaces and , = ( ) ; (no comments, no dots: no
+#        dot-commands either).
 # The harness sets up its databases with Python's sqlite3, not through this.
 case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
 FAKE_NAME=sqlite3
@@ -39,7 +40,7 @@ allowed_sql() {
         END {
             gsub(/\047[^\047]*\047/, " ", s)        # quoted values
             if (s ~ /[^A-Za-z0-9_ \t\r,=();]/) exit 1
-            split("select from where and is update set json_extract json_set json_valid value name " \
+            split("select from where and is update set json_extract json_set json_valid json_type json value name " \
                   "package_app_info wasconfigtable app_id app_disable app_onboot app_autorestart", v, " ")
             for (i in v) ok[v[i]] = 1
             n = split(s, st, ";")

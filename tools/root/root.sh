@@ -7,7 +7,8 @@
 #   tools/root/root.sh status              What's on: apps, preferences, stop markers, Home, step C.
 #   tools/root/root.sh apply               Backup, then everything: apps off, preferences, markers, Home, step C.
 #                                          Again after a restart: a restart (not standby) undoes step C only.
-#   tools/root/root.sh restore             Undo everything: the TV's original values back.
+#   tools/root/root.sh restore             Undo everything: the TV's original values back. Every step runs, then
+#                                          a summary; apply and restore exit 1 when a step failed.
 #   tools/root/root.sh dns                 Check the DNS block from the TV (frame-privacy tv/dns-check.sh).
 #   tools/root/root.sh exec|pull|push ...  Passed on to quiet-tizen's tools/tv.py.
 # Developer Mode on the TV must have this Mac's current IP as Host PC IP, or SDB won't connect.
@@ -156,9 +157,70 @@ probe_on_tv() {
 
 step() { printf '\n== %s\n' "$1"; }
 
+# A step of apply or restore: its output, and a line in the summary. A step that fails never stops the others.
+summary='' failed=0 skipped=0
+run_step() {   # $1: title, then the TV script and its action
+    title=$1; shift
+    step "$title"
+    log=$(mktemp "$WORK/step-XXXXXX")
+    if tvscript "$@" > "$log" 2>&1; then result=0; else result=$?; fi
+    cat "$log"
+    n=$(grep -c '^SKIPPED' "$log" || :)
+    rm -f "$log"
+    if [ "$result" != 0 ]; then result='NOT OK'; failed=$((failed + 1))
+    elif [ "$n" != 0 ]; then result="OK, $n skipped"; skipped=$((skipped + n))
+    else result=OK; fi
+    summary="$summary$title: $result
+"
+}
+
+# Each step's result, then the total: exits 1 when a step failed.
+summarize() {   # $1: the action, $2: the total when every step is OK, $3: what to know afterwards
+    step 'Summary'
+    printf '%s' "$summary"
+    echo
+    if [ "$failed" != 0 ]; then
+        echo "NOT OK: $failed step(s) of $1 failed (see above). Run $1 again once that is fixed." >&2
+        exit 1
+    fi
+    if [ "$skipped" = 0 ]; then echo "$2 $3"
+    else echo "Done, except $skipped item(s) left as they are (SKIPPED above). $3"; fi
+}
+
+# The TV's original.txt to tools/root/work/original.txt, once: never overwritten. When the TV's record differs from
+# that copy, it is kept next to it with the time in its name, and the first copy stays.
+mac_copy() {
+    tv pull /opt/usr/share/frame-tv-root/original.txt .local/frame-tv-original.txt >/dev/null || {
+        echo "Couldn't copy the original values to this Mac; nothing turned off." >&2; exit 1; }
+    if [ ! -e "$WORK/original.txt" ]; then
+        cp .local/frame-tv-original.txt "$WORK/original.txt.new" && mv "$WORK/original.txt.new" "$WORK/original.txt"
+        echo 'Copy on this Mac: tools/root/work/original.txt'
+        return
+    fi
+    if cmp -s .local/frame-tv-original.txt "$WORK/original.txt"; then
+        echo 'Copy on this Mac: tools/root/work/original.txt (the same)'
+        return
+    fi
+    for f in "$WORK"/original-*.txt; do
+        if cmp -s .local/frame-tv-original.txt "$f"; then kept=$f; break; fi
+    done
+    if [ -z "${kept:-}" ]; then
+        kept=$WORK/original-$(date +%Y%m%d-%H%M%S).txt
+        test ! -e "$kept" || { echo "$kept is in the way." >&2; exit 1; }
+        cp .local/frame-tv-original.txt "$kept"
+    fi
+    echo "The TV's original values differ from the copy on this Mac (tools/root/work/original.txt), which is kept as" \
+         "it is; the TV's are in tools/root/work/${kept##*/}. Compare them before Undo." >&2
+    summary="${summary}Copy on this Mac: differs from the TV's, both kept
+"
+}
+
 connect() {
-    # Let go of the TV afterwards: tizen/install.py can't reach it while this sdb server holds it.
-    trap '"$SDB" kill-server >/dev/null 2>&1' EXIT
+    # Let go of the TV afterwards: tizen/install.py can't reach it while this sdb server holds it. Our temporary files
+    # go too, and any a killed run left behind.
+    rm -f "$WORK"/tv-?????? "$WORK"/step-??????
+    trap '"$SDB" kill-server >/dev/null 2>&1; rm -f "$WORK"/tv-?????? "$WORK"/step-??????' EXIT
+    trap 'exit 1' HUP INT TERM
     # Just after a restart the TV takes a minute or so before sdb gets in: keep trying for 90 s.
     i=0
     while [ $i -lt 9 ]; do
@@ -210,26 +272,21 @@ apply)
     probe_on_tv
     step 'Original values'
     tvscript originals.sh
-    tv pull /opt/usr/share/frame-tv-root/original.txt .local/frame-tv-original.txt >/dev/null &&
-        cp .local/frame-tv-original.txt "$WORK/original.txt" && echo "Copy on this Mac: tools/root/work/original.txt"
-    step 'Apps, preferences and stop markers'
-    tvscript privacy.sh apply
-    step 'Home button'
-    tvscript home.sh apply
-    step 'Step C (until the next restart)'
-    tvscript masks.sh apply
-    echo; echo 'Done. After a restart, apply again: it puts step C back and leaves the rest as it is.';;
+    mac_copy
+    run_step 'Apps, preferences and stop markers' privacy.sh apply
+    run_step 'Home button' home.sh apply
+    run_step 'Step C (until the next restart)' masks.sh apply
+    summarize apply Done. 'After a restart, apply again: it puts step C back and leaves the rest as it is.';;
 restore)
     prepare >/dev/null
     connect
     same_build
-    step 'Step C'
-    tvscript masks.sh restore
-    step 'Home button'
-    tvscript home.sh restore
-    step 'Apps, preferences and stop markers'
-    tvscript privacy.sh restore
-    echo; echo "Done: the TV's own values are back. A restart clears anything still in memory.";;
+    # Every step runs: Home first (quick, and the one that strands the TV if Frame TV is removed), then the lasting
+    # registry, preferences and markers, and step C last, as a restart undoes it anyway.
+    run_step 'Home button' home.sh restore
+    run_step 'Apps, preferences and stop markers' privacy.sh restore
+    run_step 'Step C' masks.sh restore
+    summarize restore "Done: the TV's own values are back." 'A restart clears anything still in memory.';;
 dns)
     prepare >/dev/null
     connect
@@ -239,6 +296,6 @@ exec|pull|push)
     connect
     tv "$@";;
 *)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 2;;
 esac
