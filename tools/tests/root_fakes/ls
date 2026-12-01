@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake ls, at the fake TV's /bin/ls (roottv's set_tool): `ls -ldn PATH` inside the fake TV shows the owner as the TV
+# would. The Mac user plays root there (as the fake id does), so that uid shows as 0, unless the path is a line in
+# $FAKE_STATE/owned-by-owner (roottv's owned_by_owner): then 5001, the TV's owner user. The mode is the file's own.
+# Anything else is the Mac's /bin/ls, unchanged and not logged.
+if [ $# != 2 ] || [ "$1" != -ldn ]; then exec /bin/ls "$@"; fi
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call ls "$*" "$@"
+fake_inside "$2"
+uid=0
+if [ -f "$FAKE_STATE/owned-by-owner" ] && grep -qxF "${2#"$FAKE_ROOT"}" "$FAKE_STATE/owned-by-owner"; then uid=5001; fi
+out=$(/bin/ls -ldn "$2") || fake_end 1
+printf '%s\n' "$out" | awk -v me="$(/usr/bin/id -u)" -v uid="$uid" '$3 == me { $3 = uid } { print }'
+fake_end 0

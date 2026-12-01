@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fake .NET SDK on the Mac, at root.sh's work/dotnet/dotnet (roottv's FakeRootSh): `build PROJECT -c Release -o OUT`
+# makes OUT/Probe.dll, whose content names the sha256 of the project folder's Probe.cs and Probe.csproj, and
+# OUT/Probe.runtimeconfig.json. Logged as mac-dotnet; anything else is not modelled.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call mac-dotnet "$*" "$@"
+[ "${1:-}" = build ] && [ $# = 6 ] && [ "$3 $4 $5" = '-c Release -o' ] || {
+    echo "the Mac dotnet: only 'build PROJECT -c Release -o OUT' is modelled" >&2; fake_end 1; }
+src=$(dirname "$2") out=$6
+sum=$(cat "$src/Probe.cs" "$src/Probe.csproj" | shasum -a 256) || fake_end 1
+mkdir -p "$out" && printf 'fake Probe built from %s\n' "${sum%% *}" > "$out/Probe.dll" &&
+    printf '{"runtimeOptions": {"tfm": "netcoreapp3.1"}}\n' > "$out/Probe.runtimeconfig.json" || fake_end 1
+fake_end 0

@@ -9,6 +9,7 @@
 #                                          Again after a restart: a restart (not standby) undoes step C only.
 #   tools/root/root.sh restore             Undo everything: the TV's original values back. Every step runs, then
 #                                          a summary; apply and restore exit 1 when a step failed.
+#   tools/root/root.sh restore --build B   Undo on a TV that reports build B (8 digits) instead of TV_BUILD.
 #   tools/root/root.sh dns                 Check the DNS block from the TV (frame-privacy tv/dns-check.sh).
 #   tools/root/root.sh exec|pull|push ...  Passed on to quiet-tizen's tools/tv.py.
 # Developer Mode on the TV must have this Mac's current IP as Host PC IP, or SDB won't connect.
@@ -18,6 +19,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CONFIG=$HERE/root.local.env
 test -f "$CONFIG" || { echo "Missing $CONFIG: copy root.example.env and fill it in." >&2; exit 1; }
 . "$CONFIG"
+eight_digits() { case $1 in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) return 1;; esac; }
+eight_digits "${TV_BUILD:-}" || {
+    echo "TV_BUILD in $CONFIG must be eight digits, the build in the TV's /proc/target_version (it is" \
+         "'${TV_BUILD:-}')." >&2
+    exit 1; }
 
 FP_URL=https://github.com/OsloSwede88/frame-privacy.git
 FP_COMMIT=dd6a31b663b9063fbeb5a2a2174d4a9be78c475c
@@ -37,6 +43,9 @@ WORK=$HERE/work
 FP=$WORK/frame-privacy
 QT=$FP/quiet-tizen
 PROFILE=.local/frame-profile.json
+PAYLOAD=.local/build/payloads/SamsungTvRootAgent.dll
+# What the built files (the profile, the payload, Probe) were built from, and Probe's checksums as built.
+STAMP=$WORK/build-stamp.txt
 export SDB="$WORK/sdb-zip/data/tools/sdb"
 export DOTNET="$WORK/dotnet/dotnet"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -92,7 +101,12 @@ prepare() {
     if ! git apply --reverse --check "$HERE/runtime-check.patch" 2>/dev/null; then
         git apply "$HERE/runtime-check.patch"
     fi
-    if [ ! -f "$PROFILE" ]; then
+    # Built again, all of it, when what it was built from changed or Probe here changed since it was built.
+    if [ "$(cat "$STAMP" 2>/dev/null)" != "$(built_from; probe_built)" ] || [ ! -f "$PROFILE" ] ||
+       [ ! -f "$PAYLOAD" ]; then
+        echo 'Building for this commit, model and firmware: what the built files are built from changed, one is' \
+             'missing, or Probe changed since it was built.' >&2
+        rm -f "$STAMP" "$PROFILE" "$PAYLOAD" "$WORK/probe/Probe.dll" "$WORK/probe/Probe.runtimeconfig.json"
         # A copy of frame-privacy's profile for its 43-inch model, with our model and firmware; its app ids are
         # not verified on other models.
         python3 - "$PROFILE" "$TV_MODEL" "$TV_FIRMWARE" <<'EOF'
@@ -104,31 +118,52 @@ profile.pop('build', None)
 profile['qualification'] = {'status': 'copy of the 43-inch profile; app ids not verified on this TV'}
 json.dump(profile, open(path, 'w'), indent=2)
 EOF
-    fi
-    if [ ! -f .local/build/payloads/SamsungTvRootAgent.dll ]; then
         # Its temporary folders under work/ too, where the files above stop the search.
         TMPDIR=$WORK/tmp python3 tools/build.py payloads --target-framework netcoreapp3.1
-    fi
-    # Probe reads and sets the Home app through Samsung's native API; the TV runs .NET Core 3.1.
-    if [ ! -f "$WORK/probe/Probe.dll" ]; then
+        # Probe reads and sets the Home app through Samsung's native API; the TV runs .NET Core 3.1.
         mkdir -p "$WORK/probe-src"
         cp launcher/probe/Probe.cs "$WORK/probe-src/"
         sed 's#<TargetFramework>net6.0</TargetFramework>#<TargetFramework>netcoreapp3.1</TargetFramework>#' \
             launcher/probe/Probe.csproj > "$WORK/probe-src/Probe.csproj"
         "$DOTNET" build "$WORK/probe-src/Probe.csproj" -c Release -o "$WORK/probe" >/dev/null
+        { built_from; probe_built; } > "$STAMP.new"
+        mv "$STAMP.new" "$STAMP"
     fi
+    # What the TV checks Probe against before it copies or runs it: the files as built (the stamp has their sums).
+    PROBE_DLL_SHA256=$(sha256 < "$WORK/probe/Probe.dll")
+    PROBE_CONFIG_SHA256=$(sha256 < "$WORK/probe/Probe.runtimeconfig.json")
     echo 'The Mac is ready.'
+}
+
+sha256() { shasum -a 256 | cut -d' ' -f1; }
+
+# What the built files are built from (run in quiet-tizen's folder).
+built_from() {
+    printf 'frame-privacy %s\nquiet-tizen %s\n' "$FP_COMMIT" "$QT_COMMIT"
+    printf 'runtime-check.patch %s\n' "$(sha256 < "$HERE/runtime-check.patch")"
+    printf 'dotnet %s\nmodel %s\nfirmware %s\n' "$DOTNET_VERSION" "$TV_MODEL" "$TV_FIRMWARE"
+    printf 'probe source %s\n' "$(cat launcher/probe/Probe.cs launcher/probe/Probe.csproj | sha256)"
+}
+
+# Probe's checksums as the stamp keeps them; fails when a file is missing.
+probe_built() {
+    for f in Probe.dll Probe.runtimeconfig.json; do
+        [ -f "$WORK/probe/$f" ] || return 1
+        printf 'built %s %s\n' "$f" "$(sha256 < "$WORK/probe/$f")"
+    done
 }
 
 tv() {
     python3 tools/tv.py --host "$TV_IP" --firmware "$TV_FIRMWARE" --profile "$PROFILE" "$@"
 }
 
-# A TV script with frame.sh (the lists and helpers) in front of it, run as root.
+# A TV script with frame.sh (the lists and helpers) in front of it, run as root; in front of both, the checksums the
+# TV checks Probe against before every run.
 tvscript() {
     script=$1; shift
     tmp=$(mktemp "$WORK/tv-XXXXXX")
-    cat "$HERE/tv/frame.sh" "$HERE/tv/$script" > "$tmp"
+    { printf 'PROBE_DLL_SHA256=%s\nPROBE_CONFIG_SHA256=%s\n' "$PROBE_DLL_SHA256" "$PROBE_CONFIG_SHA256"
+      cat "$HERE/tv/frame.sh" "$HERE/tv/$script"; } > "$tmp"
     args=''
     for a in "$@"; do args="$args --arg $a"; done   # simple words only (apply, restore, status)
     if tv exec --script "$tmp" $args; then status=0; else status=$?; fi
@@ -136,23 +171,82 @@ tvscript() {
     return $status
 }
 
-same_build() {
-    build=$(tv exec --command 'cat /proc/target_version')
-    case $build in
-        *"$TV_BUILD"*) echo "Firmware build $TV_BUILD, as tested.";;
-        *) echo "$build" >&2
-           echo "The TV is no longer on build $TV_BUILD. Stop: don't write anything until it's checked again." >&2
-           exit 1;;
-    esac
+# The build in /proc/target_version: the eight digits after the one "RELEASE_" in it; fails for anything else.
+tv_build() {
+    m=$(printf '%s\n' "$1" | grep -o 'RELEASE_[0-9]*') && eight_digits "${m#RELEASE_}" && echo "${m#RELEASE_}"
 }
 
-# Probe.dll next to the recorded values on the TV, where Home and restore find it after a restart.
+# The TV has to be on TV_BUILD, exactly; $1 is the other build restore --build accepts.
+same_build() {
+    target=$(tv exec --command 'cat /proc/target_version') || {
+        echo "Couldn't read the TV's /proc/target_version. Stop." >&2; exit 1; }
+    if ! build=$(tv_build "$target"); then
+        printf '%s\n' "$target" >&2
+        echo "The TV's /proc/target_version (above) doesn't have one eight-digit build after RELEASE_. Stop: don't" \
+             "write anything until it's checked again." >&2
+        exit 1
+    fi
+    if [ "$build" = "$TV_BUILD" ]; then echo "Firmware build $TV_BUILD, as in root.local.env."; return; fi
+    if [ "$build" = "${1:-}" ]; then
+        echo "The TV is on build $build, not $TV_BUILD: undoing anyway, as asked with --build $build." >&2
+        return
+    fi
+    echo "The TV is no longer on build $TV_BUILD (it reports $build). Stop: don't write anything until it's checked" \
+         "again." >&2
+    [ "$action" != restore ] ||
+        echo "To undo on this build anyway: restore --build with the build it reports (see docs/root.md)." >&2
+    exit 1
+}
+
+# Probe.dll and its runtimeconfig into the root-only folder on the TV, as built here, where Home and restore find them
+# after a restart. The folder must be root's and writable by root only (made 700 when it isn't there). Each pushed file
+# is checked against this Mac's checksum, copied under a temporary name, checked again there (so a file swapped in the
+# upload folder, which the owner user can write, after the first check is caught), and made 600; only when both are
+# right are they renamed into place. dll and config come in front; ls and sha256sum by full path, as in frame.sh.
+PROBE_COPY='S=/home/owner/share/tmp/sdk_tools/quiet-tizen D=/opt/usr/share/frame-tv-root
+root_dir() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    lsb=
+    for bin in /bin/ls /usr/bin/ls; do [ -x "$bin" ] && { lsb=$bin; break; }; done
+    [ -n "$lsb" ] || { echo "The TV has no ls in /bin or /usr/bin, so $1 cannot be checked." >&2; return 1; }
+    set -- $("$lsb" -ldn "$1")
+    case "${1:-}" in d????-??-*) [ "${3:-}" = 0 ];; *) false;; esac
+}
+same() {
+    case "$2" in ""|*[!0-9a-f]*) false;; *) [ "${#2}" = 64 ];; esac ||
+        { echo "No valid checksum for $1 from the Mac." >&2; return 1; }
+    if [ -L "$1" ]; then echo "$1 is a symlink." >&2; return 1; fi
+    [ -f "$1" ] || { echo "$1 is missing." >&2; return 1; }
+    rc=127
+    for bin in /usr/bin/sha256sum /bin/sha256sum; do [ -x "$bin" ] && { got=$("$bin" "$1"); rc=$?; break; }; done
+    if [ "$rc" = 127 ]; then echo "The TV has no sha256sum, so $1 cannot be checked." >&2; return 1; fi
+    [ "$rc" = 0 ] && [ "${got%% *}" = "$2" ] && return 0
+    echo "$1 does not match the checksum of the one built on the Mac." >&2
+    return 1
+}
+ok=1
+[ -e "$D" ] || [ -L "$D" ] || mkdir -m 700 "$D" || ok=0
+if [ "$ok" = 1 ] && ! root_dir "$D"; then
+    echo "$D is not a folder owned by root that only root can write to, so nothing is copied into it (see" \
+         "docs/root.md)." >&2; ok=0
+fi
+[ "$ok" = 1 ] && chmod 700 "$D" || ok=0
+for f in "Probe.dll $dll" "Probe.runtimeconfig.json $config"; do
+    name=${f%% *} sum=${f#* }
+    [ "$ok" = 1 ] && rm -f "$D/.$name.new" && same "$S/$name" "$sum" && cp "$S/$name" "$D/.$name.new" &&
+        chmod 600 "$D/.$name.new" && same "$D/.$name.new" "$sum" || ok=0
+done
+[ "$ok" = 1 ] && mv -f "$D/.Probe.dll.new" "$D/Probe.dll" &&
+    mv -f "$D/.Probe.runtimeconfig.json.new" "$D/Probe.runtimeconfig.json" || ok=0
+rm -f "$S/Probe.dll" "$S/Probe.runtimeconfig.json"
+if root_dir "$D"; then rm -f "$D/.Probe.dll.new" "$D/.Probe.runtimeconfig.json.new"; fi
+[ "$ok" = 1 ] || { echo "Probe.dll is not on the TV as built here, so it will not run." >&2; exit 1; }
+echo "Probe on the TV, checked."'
 probe_on_tv() {
-    tv push "$WORK/probe/Probe.dll" Probe.dll >/dev/null
-    tv push "$WORK/probe/Probe.runtimeconfig.json" Probe.runtimeconfig.json >/dev/null
-    tv exec --command 'set -e; S=/home/owner/share/tmp/sdk_tools/quiet-tizen; D=/opt/usr/share/frame-tv-root;
-        mkdir -p "$D"; chmod 700 "$D"; cp "$S/Probe.dll" "$S/Probe.runtimeconfig.json" "$D/";
-        rm -f "$S/Probe.dll" "$S/Probe.runtimeconfig.json"; echo "Probe on the TV."'
+    tv push "$WORK/probe/Probe.dll" Probe.dll >/dev/null &&
+        tv push "$WORK/probe/Probe.runtimeconfig.json" Probe.runtimeconfig.json >/dev/null &&
+        tv exec --command "dll=$PROBE_DLL_SHA256 config=$PROBE_CONFIG_SHA256
+$PROBE_COPY"
 }
 
 step() { printf '\n== %s\n' "$1"; }
@@ -238,7 +332,8 @@ connect() {
     exit 1
 }
 
-case ${1:-} in
+action=${1:-}
+case $action in
 prepare)
     prepare;;
 check)
@@ -258,6 +353,7 @@ status)
     step 'Step C (until the next restart)'
     tvscript masks.sh status || true;;
 apply)
+    [ $# = 1 ] || { echo 'apply takes nothing more: it never runs on a build other than TV_BUILD.' >&2; exit 2; }
     prepare >/dev/null
     connect
     same_build
@@ -269,7 +365,7 @@ apply)
     else
         tv exec --script recipes/snapshot.sh --arg "$name"
     fi
-    probe_on_tv
+    probe_on_tv || exit 1
     step 'Original values'
     tvscript originals.sh
     mac_copy
@@ -278,9 +374,21 @@ apply)
     run_step 'Step C (until the next restart)' masks.sh apply
     summarize apply Done. 'After a restart, apply again: it puts step C back and leaves the rest as it is.';;
 restore)
+    case $#:${2:-} in
+        1:) ;;
+        3:--build) eight_digits "$3" || {
+            echo 'restore --build takes the eight-digit build the TV reports.' >&2; exit 2; };;
+        *) echo 'Use: restore, or restore --build with the eight-digit build the TV reports (see docs/root.md).' >&2
+           exit 2;;
+    esac
     prepare >/dev/null
     connect
-    same_build
+    same_build "${3:-}"
+    # Probe as built here, for Home; without it the other steps still run.
+    step 'Probe.dll on the TV'
+    if probe_on_tv; then result=OK; else result='NOT OK'; failed=$((failed + 1)); fi
+    summary="${summary}Probe.dll on the TV: $result
+"
     # Every step runs: Home first (quick, and the one that strands the TV if Frame TV is removed), then the lasting
     # registry, preferences and markers, and step C last, as a restart undoes it anyway.
     run_step 'Home button' home.sh restore
@@ -296,6 +404,6 @@ exec|pull|push)
     connect
     tv "$@";;
 *)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
     exit 2;;
 esac

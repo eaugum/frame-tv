@@ -3,7 +3,7 @@
 Optional. `tools/root/` uses temporary root on the TV ([frame-privacy](https://github.com/OsloSwede88/frame-privacy)
 and its quiet-tizen tools) to turn off Samsung's tracking and to make the remote's Home button open Frame TV. Tested on
 one 2022 Frame (TQ50LS03B, Tizen 6.5, EU firmware 1720.7, build 20260225); other models and firmware may differ, and
-the script stops if the build isn't the one in `root.local.env`.
+the script stops unless the TV reports exactly the build in `root.local.env`.
 
 ## What it changes
 
@@ -29,10 +29,14 @@ and 8002) and `user-presence` (stopping it after a restart made the tested Frame
 
 1. Developer Mode on the TV, with this Mac as Host PC IP ([install step 2](install.md#2-turn-on-developer-mode-on-the-tv)).
 2. Copy `tools/root/root.example.env` to `root.local.env` (gitignored) and fill in the TV: its IP, the model and
-   firmware from Settings → Support → About This TV, and the build date from `/proc/target_version`.
+   firmware from Settings → Support → About This TV, and `TV_BUILD`, the eight digits after `RELEASE_` in
+   `/proc/target_version` (`check` stops and says which build the TV reports when it isn't that one).
 3. `tools/root/root.sh check` fetches what it needs into `tools/root/work/` (sdb and .NET SDK 6.0.428, each checked
    against its pinned checksum, and frame-privacy and its quiet-tizen at pinned commits; Samsung's sdb needs Rosetta on
-   Apple Silicon) and checks root and the build. It changes nothing.
+   Apple Silicon), builds what runs on the TV, and checks root and the build. It changes nothing on the TV. What it
+   built is recorded in `tools/root/work/build-stamp.txt`, and it is all built again when a pinned commit, the
+   runtime-check patch, .NET, `TV_MODEL`, `TV_FIRMWARE` or Probe's sources change, or Probe in `tools/root/work/`
+   changed since it was built.
 
 Then from the setup page (`python3 tools/setup.py`, "Root on the TV") or the terminal:
 
@@ -69,7 +73,29 @@ again and changes only what isn't done, so after a restart it puts step C back a
 - Undoing needs root too. A firmware update can reset some of this, or close the way to root: keep the TV off
   automatic updates while it's applied, and run Status after any update.
 - Root sessions are short-lived: nothing keeps running on the TV afterwards.
+- Home is read and set by `Probe.dll`, which root runs with the TV's .NET. Apply and Undo copy it, with its
+  runtimeconfig, from SDB's upload folder into `/opt/usr/share/frame-tv-root` (700, files 600) only when the
+  sha256 on the TV matches the build on the Mac, checked in the upload folder and again after the copy; every run
+  checks it again against the checksums `root.sh` sends, so a file changed on the TV never runs (Status then reads
+  no Home, and Apply or Undo puts the built one back). The folder must be root's and writable by root only: if it is
+  a link, belongs to anyone else, or its group or others can write to it, nothing is copied into it or run from it.
+  This needs `sha256sum`, `ls` and `id` on the TV, in `/usr/bin` or `/bin` (never from `PATH`): without `sha256sum`
+  nothing is copied or run and Undo puts back everything but Home; without `id` no TV script runs. Before the first
+  Apply or Undo with this version, check that they are there:
+  `tools/root/root.sh exec --command 'ls -l /usr/bin/sha256sum /bin/sha256sum /bin/ls /usr/bin/ls /usr/bin/id /bin/id'`.
 - `tizen/install.py` can't reach the TV while sdb holds it; `root.sh` lets go when it's done.
+
+## Undo on another build
+
+After a firmware update the TV reports another build, and `apply` and `restore` stop. To undo anyway, from the
+terminal, with the build the TV reports (eight digits; `restore` names it):
+
+    tools/root/root.sh restore --build 20260301
+
+It runs only when that is exactly the build the TV reports, and only for `restore`: `apply` never runs on a build
+other than `TV_BUILD`. When `/proc/target_version` has no single eight-digit build after `RELEASE_`, `apply`,
+`restore` (also with `--build`) and `check` stop; `status`, `exec` and `dns` don't check the build and still run. Read
+it with `tools/root/root.sh exec --command 'cat /proc/target_version'` and check before you change `TV_BUILD`.
 
 ## If original.txt is lost or wrong
 

@@ -9,7 +9,7 @@ fake_call dotnet "$*" "$@"
 case ${1:-} in */Probe.dll) fake_inside "$1";; *) echo "dotnet: only Probe.dll is modelled" >&2; fake_end 1;; esac
 [ -f "$1" ] || { echo "The application to execute does not exist: '$1'." >&2; fake_end 145; }
 if [ -f "$FAKE_STATE/probe.require" ]; then
-    if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum < "$1"); else sum=$(shasum -a 256 < "$1"); fi
+    sum=$(shasum -a 256 < "$1")   # not sha256sum: that is the fake TV's, logged and able to go missing
     sum=${sum%% *}
     echo "$sum" >> "$FAKE_STATE/probe-runs" || fake_end 1
     want=$(cat "$FAKE_STATE/probe.require")

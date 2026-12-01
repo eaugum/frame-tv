@@ -7,10 +7,11 @@ tools/root/root.sh itself (prepare, check, status, apply, restore) from a copy o
 The fake TV is a folder (self.root). The scripts' absolute TV paths (/opt/..., /proc/..., /home/owner/...,
 /usr/bin/dotnet) are redirected into it by one sed script (redirect_sed below), which the fake tv.py applies to every
 script and command before running it, and the fake systemctl to the unit files it shows: the scripts themselves are
-not changed. The fake commands come first on PATH (root_fakes/: sqlite3, vconftool, systemctl, id, sleep; nc, arch,
-git, curl for root.sh; sdb in its work/ place; dotnet at the fake TV's /usr/bin/dotnet). sqlite3 is the real one on
-real database files; the others keep their state under self.state. Each FakeTV has its own copy of tools/root/tv/
-(self.scripts), so a test can change the lists in frame.sh (set_list).
+not changed. The fake commands come first on PATH (root_fakes/: sqlite3, vconftool, systemctl, id, sleep, ls; nc,
+arch, git, curl for root.sh; sdb, the Mac's dotnet and quiet-tizen's build.py in their work/ places; dotnet and
+sha256sum at the fake TV's /usr/bin/), after one folder of commands a test plants (plant_on_path). sqlite3 is the real
+one on real database files; the others keep their state under self.state. Each FakeTV has its own copy of
+tools/root/tv/ (self.scripts), so a test can change the lists in frame.sh (set_list).
 
 Containment: every run (tv.py, root.sh, sh()) goes through _run, inside sandbox-exec: it can write only to this fake
 TV's own roottv-* folder(s) and /dev, has no network, and can't read the owner's tools/root/work/, root.local.env or
@@ -55,7 +56,8 @@ FAKES = os.path.join(HERE, 'root_fakes')
 TOOLS_ROOT = os.path.join(REPO, 'tools', 'root')
 REAL_SQLITE3 = shutil.which('sqlite3')
 DASH = shutil.which('dash')
-SHELL_FAKES = ('sqlite3', 'vconftool', 'systemctl', 'id', 'sleep', 'nc', 'arch', 'curl', 'git')   # on PATH
+SHELL_FAKES = ('sqlite3', 'vconftool', 'systemctl', 'id', 'sleep', 'ls',   # on PATH
+               'nc', 'arch', 'curl', 'git')
 TIMEOUT = 300   # seconds for one run; generous, so a loaded machine doesn't give false reds
 
 _spec = importlib.util.spec_from_file_location('fakeproc', os.path.join(FAKES, 'fakeproc.py'))
@@ -180,11 +182,14 @@ def frame_lists(path=os.path.join(TOOLS_ROOT, 'tv', 'frame.sh')):
 
 
 def redirect_sed(root):
-    """The one place TV paths are moved into the fake TV: /opt/, /proc/, /home/owner/ and /usr/bin/dotnet when they
-    start a path (not inside another one)."""
+    """The one place TV paths are moved into the fake TV: /opt/, /proc/, /home/owner/, and the commands the scripts
+    call by full path (dotnet, sha256sum, ls, id in /usr/bin or /bin) when they start a path (not inside another
+    one)."""
     assert not re.search(r'[#&\\\s]', root), root
-    return ('s#(^|[^A-Za-z0-9_./-])/(opt|proc|home/owner)/#\\1%s/\\2/#g\n'
-            's#(^|[^A-Za-z0-9_./-])/usr/bin/dotnet([^A-Za-z0-9_./-]|$)#\\1%s/usr/bin/dotnet\\2#g\n' % (root, root))
+    # The second rule eats the character after a path, so it runs twice for two paths in a row ("/a/x /b/x").
+    command = ('s#(^|[^A-Za-z0-9_./-])/((usr/)?bin/(dotnet|sha256sum|ls|id))([^A-Za-z0-9_./-]|$)'
+               '#\\1%s/\\2\\5#g\n' % root)
+    return 's#(^|[^A-Za-z0-9_./-])/(opt|proc|home/owner)/#\\1%s/\\2/#g\n' % root + command * 2
 
 
 def _plain(name, what):
@@ -231,6 +236,7 @@ class FakeTV:
         require_tools()
         self.shell = shell
         self.bool_words = bool_words
+        self.probe_sums = None   # what put_probe() put on the TV, for run() to send as root.sh does
         self.dir = make_temp()
         try:
             self._setup(tv_scripts, build, _scripts_at)
@@ -251,11 +257,15 @@ class FakeTV:
         # The fakes run from root_fakes/ itself: macOS checks every new executable on its first run, which a fresh
         # copy per test would pay for each time.
         self.bin = FAKES
-        for name in SHELL_FAKES + ('dotnet', 'sdb'):
+        for name in SHELL_FAKES + ('dotnet', 'sdb', 'mac-dotnet', 'sha256sum'):
             assert os.access(os.path.join(FAKES, name), os.X_OK), 'root_fakes/%s must be executable' % name
         self._mkdirs(self.state)
         self._mkdirs(self.tv_path('/usr/bin'))
         os.symlink(os.path.join(FAKES, 'dotnet'), self._p(self.tv_path('/usr/bin/dotnet')))
+        self.set_sha256sum('/usr/bin/sha256sum')
+        self.set_tool('ls', '/bin/ls')
+        self.set_tool('id', '/usr/bin/id')
+        self._mkdirs(os.path.join(self.dir, 'planted'))
         self._write(os.path.join(self.state, 'redirect.sed'), redirect_sed(self.root))
         self._write(os.path.join(self.state, 'calls.log'), '')
         self._write(self.tv_path('/proc/uptime'), '12345.67 45678.90\n')
@@ -340,8 +350,8 @@ class FakeTV:
         return self.root + path
 
     def env(self, **extra):
-        env = {'PATH': os.pathsep.join([self.bin, os.path.dirname(sys.executable), '/usr/bin', '/bin', '/usr/sbin',
-                                        '/sbin']),
+        env = {'PATH': os.pathsep.join([os.path.join(self.dir, 'planted'), self.bin, os.path.dirname(sys.executable),
+                                        '/usr/bin', '/bin', '/usr/sbin', '/sbin']),
                'HOME': self.dir, 'TMPDIR': self.dir, 'LC_ALL': 'C', 'PYTHONUNBUFFERED': '1',
                'PYTHONDONTWRITEBYTECODE': '1', 'FAKE_ROOT': self.root, 'FAKE_STATE': self.state,
                'FAKE_BIN': self.bin, 'FAKE_SQLITE3': REAL_SQLITE3, 'FAKE_TV_SH': self.shell,
@@ -376,9 +386,18 @@ class FakeTV:
 
     # Running things on the fake TV
 
+    def probe_header(self):
+        """The lines root.sh's tvscript() puts in front of frame.sh: the sha256 of Probe.dll and its runtimeconfig
+        as built, here as put_probe() last put them on the TV (none before that)."""
+        if not self.probe_sums:
+            return ''
+        return 'PROBE_DLL_SHA256=%s\nPROBE_CONFIG_SHA256=%s\n' % self.probe_sums
+
     def run(self, script, *args):
-        """A TV script as tvscript() sends it: frame.sh + script in one file, then tv exec --script FILE --arg ..."""
-        text = self._read(os.path.join(self.scripts, 'frame.sh')) + self._read(os.path.join(self.scripts, script))
+        """A TV script as tvscript() sends it: the Probe checksums (probe_header), frame.sh and the script in one
+        file, then tv exec --script FILE --arg ..."""
+        text = (self.probe_header() + self._read(os.path.join(self.scripts, 'frame.sh'))
+                + self._read(os.path.join(self.scripts, script)))
         fd, path = tempfile.mkstemp(prefix='tv-', dir=self.dir)
         with os.fdopen(fd, 'w') as f:
             f.write(text)
@@ -399,11 +418,63 @@ class FakeTV:
         """A shell command with the fakes on PATH, in the same sandbox: for calling a fake directly."""
         return self._run(['/bin/sh', '-c', command], cwd=cwd, env=self.env(**env))
 
-    def put_probe(self, content='fake Probe\n'):
-        """Probe.dll where root.sh's probe_on_tv puts it."""
-        self._write(self.tv_path(self.lists['state'] + '/Probe.dll'), content)
-        self._write(self.tv_path(self.lists['state'] + '/Probe.runtimeconfig.json'), '{}\n')
+    def put_probe(self, content='fake Probe\n', config='{}\n', mode=0o600):
+        """Probe.dll and its runtimeconfig where root.sh's probe_on_tv puts them, with `mode`; run() then sends
+        their checksums."""
+        for name, text in (('Probe.dll', content), ('Probe.runtimeconfig.json', config)):
+            self._write(self.tv_path(self.lists['state'] + '/' + name), text, mode)
         self._chmod(self.tv_path(self.lists['state']), 0o700)
+        self.probe_sums = (sha256(content), sha256(config))
+
+    def probe_file(self, name='Probe.dll'):
+        """(content, mode) of a file in the root scripts' folder on the fake TV, or None."""
+        path = self.tv_path(self.lists['state'] + '/' + _plain(name, 'state file'))
+        if not self._exists(path):
+            return None
+        return self._read(path), stat.S_IMODE(os.lstat(path).st_mode)
+
+    def set_probe_file(self, name, content):
+        """Changes a file in the root scripts' folder after the fact, as something else on the TV would."""
+        path = self.tv_path(self.lists['state'] + '/' + _plain(name, 'state file'))
+        self._write(path, content, stat.S_IMODE(os.lstat(self._p(path)).st_mode))
+
+    def set_tool(self, name, at):
+        """The TV's `name` (the fake in root_fakes/) only at `at`, /usr/bin/NAME or /bin/NAME, or None for none."""
+        assert name in ('sha256sum', 'ls', 'id') and at in ('/usr/bin/' + name, '/bin/' + name, None), (name, at)
+        for folder in ('/usr/bin', '/bin'):
+            self._mkdirs(self.tv_path(folder))
+            link = os.path.join(self._p(self.tv_path(folder)), name)   # unlinked, never followed
+            if os.path.lexists(link):
+                os.unlink(link)
+        if at:
+            os.symlink(os.path.join(FAKES, name), os.path.join(self._p(self.tv_path(os.path.dirname(at))), name))
+
+    def set_sha256sum(self, at):
+        """The TV's sha256sum only at `at`: /usr/bin/sha256sum, /bin/sha256sum, or None for none."""
+        self.set_tool('sha256sum', at)
+
+    def no_sha256sum(self):
+        """From now on the TV has no sha256sum in /usr/bin or /bin."""
+        self.set_sha256sum(None)
+
+    def plant_on_path(self, name, text):
+        """An executable `name` first on PATH for every run, as something on the TV could plant it."""
+        self._write(os.path.join(self.dir, 'planted', _plain(name, 'command')), text, 0o755)
+
+    def owned_by_owner(self, tv_path):
+        """From now on the fake ls shows tv_path as owned by the TV's owner user (5001), not root."""
+        self.tv_path(tv_path)
+        self._write(os.path.join(self.state, 'owned-by-owner'), tv_path + '\n', append=True)
+
+    def swap_after_checksum(self, tv_path, content):
+        """Right after sha256sum has checked the file at tv_path, `content` is written over it, once."""
+        self.tv_path(tv_path)
+        self._write(os.path.join(self.state, 'swap.content'), content)
+        self._write(os.path.join(self.state, 'swap.path'), tv_path)
+
+    def swap_upload(self, name, content):
+        """The next `tv push SRC name` lands `content` in the upload folder instead of SRC, once."""
+        self._write(os.path.join(self.state, 'push-swap', _plain(name, 'upload name')), content)
 
     def require_probe(self, sha=''):
         """From now on the fake dotnet records the sha256 of every Probe.dll it runs (probe_runs()), and with `sha`
@@ -416,7 +487,11 @@ class FakeTV:
 
     def set_tv_build(self, build):
         """The firmware build in the fake TV's /proc/target_version."""
-        self._write(self.tv_path('/proc/target_version'), 'T-PTMDEUC_RELEASE_%s_SAMPLE\n' % build)
+        self.set_target_version('T-PTMDEUC_RELEASE_%s_SAMPLE\n' % build)
+
+    def set_target_version(self, text):
+        """/proc/target_version on the fake TV, as it is."""
+        self._write(self.tv_path('/proc/target_version'), text)
 
     def original(self):
         """original.txt on the fake TV, or None."""
@@ -666,11 +741,12 @@ class FakeTV:
 
 class FakeRootSh(FakeTV):
     """tools/root/root.sh from a copy of tools/root/ (root.sh, tv/, runtime-check.patch, root.example.env, and a
-    root.local.env from the example with TV_IP=127.0.0.1), with a work/ tree that prepare() accepts as it is:
-    sdb and dotnet in place (fakes), frame-privacy and quiet-tizen as folders that the fake git reports at the pinned
-    commits, quiet-tizen's tools/tv.py the fake one, and the profile, payload and Probe already built. root.sh runs
-    unchanged; the real tools/root/work/ is never read (the sandbox denies it). The copy's tv/ is self.scripts, so
-    set_list changes what root.sh sends."""
+    root.local.env from the example with TV_IP=127.0.0.1), with a work/ tree as an earlier prepare() left it: sdb and
+    the Mac's dotnet in place (fakes; root_fakes/mac-dotnet builds Probe), frame-privacy and quiet-tizen as folders
+    that the fake git reports at the pinned commits, quiet-tizen's tools/tv.py the fake one, its build.py a fake that
+    writes the payload (root_fakes/qt-build.py), the profile and Probe's sources, and the profile, payload and Probe
+    already built, without a record of what they were built from. root.sh runs unchanged; the real tools/root/work/ is
+    never read (the sandbox denies it). The copy's tv/ is self.scripts, so set_list changes what root.sh sends."""
 
     def __init__(self, shell='/bin/sh', build=None, bool_words=False):
         require_tools()
@@ -694,12 +770,17 @@ class FakeRootSh(FakeTV):
         self.pins = {k: re.search(r'(?m)^%s=(\S+)$' % k, root_sh).group(1) for k in ('FP_COMMIT', 'QT_COMMIT')}
         self._mkdirs(os.path.join(self.work, 'sdb-zip', 'data', 'tools'))
         os.symlink(os.path.join(FAKES, 'sdb'), self._p(os.path.join(self.work, 'sdb-zip', 'data', 'tools', 'sdb')))
-        self._write(os.path.join(self.work, 'dotnet', 'dotnet'), '#!/bin/sh\necho "the Mac dotnet is not modelled" '
-                    '>&2\nexit 1\n', 0o755)
+        self._mkdirs(os.path.join(self.work, 'dotnet'))
+        os.symlink(os.path.join(FAKES, 'mac-dotnet'), self._p(os.path.join(self.work, 'dotnet', 'dotnet')))
         self._mkdirs(os.path.join(self.work, 'frame-privacy', '.git'))
         self._mkdirs(os.path.join(self.qt, '.git'))
         self._write(os.path.join(self.qt, 'tools', 'tv.py'), read(os.path.join(FAKES, 'tv.py')))
         self._write(os.path.join(self.qt, 'recipes', 'snapshot.sh'), read(os.path.join(FAKES, 'snapshot.sh')))
+        self._write(os.path.join(self.qt, 'tools', 'build.py'), read(os.path.join(FAKES, 'qt-build.py')))
+        self.put_qt('launcher/probe/Probe.cs', 'class Probe {}\n')
+        self.put_qt('launcher/probe/Probe.csproj', '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>'
+                    'net6.0</TargetFramework></PropertyGroup></Project>\n')
+        self.put_qt('profiles/tq43ls03bguxxc-1720.7.json', '{"model": "TQ43LS03BGUXXC", "build": "x"}\n')
         self._write(os.path.join(self.qt, '.local', 'frame-profile.json'), '{"model": "fake"}\n')
         self._write(os.path.join(self.qt, '.local', 'build', 'payloads', 'SamsungTvRootAgent.dll'),
                     'fake payload\n')
@@ -738,6 +819,31 @@ class FakeRootSh(FakeTV):
             if not n:
                 text += ('' if text.endswith('\n') else '\n') + line + '\n'
         self._write(path, text)
+
+    def probe_header(self):
+        """What root.sh sends: the checksums of Probe as built in this copy's work/ (none before it is built)."""
+        files = [os.path.join(self.work, 'probe', n) for n in ('Probe.dll', 'Probe.runtimeconfig.json')]
+        if not all(self._exists(f) for f in files):
+            return ''
+        return 'PROBE_DLL_SHA256=%s\nPROBE_CONFIG_SHA256=%s\n' % tuple(sha256(self._read_bytes(f)) for f in files)
+
+    def set_pin(self, name, commit):
+        """A new pinned commit in this copy's root.sh (FP_COMMIT or QT_COMMIT); the fake git reports it too."""
+        assert name in self.pins and re.fullmatch(r'[0-9a-f]{40}', commit), (name, commit)
+        path = os.path.join(self.here, 'root.sh')
+        text, n = re.subn(r'(?m)^%s=\S+$' % name, '%s=%s' % (name, commit), self._read(path))
+        assert n == 1, name
+        self._write(path, text)
+        self.pins[name] = commit
+
+    def put_qt(self, name, text):
+        """A file in this copy's quiet-tizen tree, e.g. launcher/probe/Probe.cs."""
+        self._write(os.path.join(self.qt, _plain(name, 'quiet-tizen file')), text)
+
+    def qt_file(self, name):
+        """A file in this copy's quiet-tizen tree, or None."""
+        path = os.path.join(self.qt, _plain(name, 'quiet-tizen file'))
+        return self._read(path) if self._exists(path) else None
 
     def put_work(self, name, text):
         """A file in this copy's tools/root/work/ (the Mac side), e.g. original.txt."""

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Fake sha256sum, the TV's (coreutils or toybox: which one the TV has is not known), at the fake TV's /usr/bin/sha256sum
+# (roottv's set_sha256sum): "HASH  -" for stdin, "HASH  FILE" for each file, worked out with the Mac's shasum. With
+# $FAKE_STATE/swap.path and swap.content (roottv's swap_after_checksum), right after it has checked the file at that TV
+# path it writes swap.content over it, once: a file swapped between a check and what comes next.
+case ${FAKE_BIN:-} in /*) . "$FAKE_BIN/fakelib.sh";; *) echo "$0: FAKE_BIN is not set" >&2; exit 99;; esac
+fake_call sha256sum "$*" "$@"
+if [ $# = 0 ]; then
+    out=$(shasum -a 256) || fake_end 1
+    echo "${out%% *}  -"
+else
+    for f; do
+        fake_inside "$f"
+        out=$(shasum -a 256 < "$f") || fake_end 1
+        echo "${out%% *}  $f"
+        if [ -f "$FAKE_STATE/swap.path" ] && [ "$f" = "$FAKE_ROOT$(cat "$FAKE_STATE/swap.path")" ]; then
+            cat "$FAKE_STATE/swap.content" > "$f" || fake_end 1
+            rm -f "$FAKE_STATE/swap.path" "$FAKE_STATE/swap.content"
+            printf '!swap\t%s\n' "$f" >> "$FAKE_STATE/calls.log"
+        fi
+    done
+fi
+fake_end 0

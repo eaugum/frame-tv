@@ -3,7 +3,9 @@ Mac, inside the fake TV, with no sdb and no network. (prepare() greps tv.py for 
 
   [--host H] [--firmware F] [--profile P] exec --script FILE [--arg A]...   FILE, with the TV's paths redirected
   ...                                     exec --command STRING             STRING, the same way
-  ...                                     push SRC NAME                     SRC to the TV's sdk_tools/quiet-tizen/NAME
+  ...                                     push SRC NAME                     SRC to the TV's sdk_tools/quiet-tizen/NAME;
+                                                                            or, with $FAKE_STATE/push-swap/NAME
+                                                                            (roottv's swap_upload), that file
   ...                                     pull TVPATH DEST                  a file from the fake TV to DEST (under cwd)
   ...                                     root-check | doctor               a fixed answer
 
@@ -148,9 +150,10 @@ def under_cwd(dest):
 
 
 def script_name(path):
-    """privacy.sh for a copy of frame.sh + privacy.sh (what root.sh's tvscript sends), else the file's own name."""
+    """privacy.sh for a copy of frame.sh + privacy.sh (what root.sh's tvscript sends, after the Probe checksums it puts
+    in front), else the file's own name."""
     folder = os.environ.get('FAKE_TV_SCRIPTS')
-    text = open(path).read()
+    text = re.sub(r'\A(PROBE_[A-Z]+_SHA256=[0-9a-f]{64}\n)+', '', open(path).read())
     if folder:
         frame = open(os.path.join(folder, 'frame.sh')).read()
         for name in sorted(os.listdir(folder)):
@@ -214,6 +217,11 @@ def main(args):
         dest = os.path.join(on_tv(UPLOADS), args[2])
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copyfile(args[1], dest)
+        swap = os.path.join(STATE, 'push-swap', args[2])
+        if os.path.isfile(swap):   # someone on the TV replaces the upload before root copies it
+            shutil.copyfile(swap, dest)
+            os.remove(swap)
+            log('!swap', dest)
         code = 0
     elif args[0] == 'pull':
         if len(args) != 3:

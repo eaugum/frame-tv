@@ -20,7 +20,7 @@ apply)
     elif [ "$now" != "$was_main" ] && [ "$now" != "$FRAME_TV" ]; then
         skip "Home is '$now', neither the original '$was_main' nor Frame TV; left alone."
     else
-        /usr/bin/dotnet "$STATE/Probe.dll" set-home "$FRAME_TV" >/dev/null || bad "set-home $FRAME_TV failed"
+        probe set-home "$FRAME_TV" >/dev/null || bad "set-home $FRAME_TV failed"
         vconftool set -f -t string db/appfw/home_appid "$FRAME_TV" >/dev/null || bad 'writing db/appfw/home_appid failed'
         now=$(main_operation)
         [ "$now" = "$FRAME_TV" ] || bad "Home reads '$now' after setting it, not $FRAME_TV"
@@ -29,7 +29,7 @@ apply)
     fi;;
 restore)
     if usable_home "$was_main"; then
-        /usr/bin/dotnet "$STATE/Probe.dll" set-home "$was_main" >/dev/null || bad "set-home $was_main failed"
+        probe set-home "$was_main" >/dev/null || bad "set-home $was_main failed"
         now=$(main_operation)
         [ "$now" = "$was_main" ] || bad "Home reads '$now' after setting it, not $was_main"
     else

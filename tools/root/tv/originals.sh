@@ -6,8 +6,8 @@ if [ -s "$ORIGINAL" ]; then
     echo "Original values already recorded ($(grep -c . "$ORIGINAL") lines, $(date -r "$ORIGINAL" '+%Y-%m-%d %H:%M'))."
     exit 0
 fi
-test -s "$STATE/Probe.dll" || { echo "Probe.dll is missing in $STATE." >&2; exit 1; }
 nothing() { echo "$*; nothing recorded." >&2; exit 1; }
+probe_ok || nothing 'Probe.dll is not the one root.sh built'
 NL='
 '
 out='' present=0 off=0
