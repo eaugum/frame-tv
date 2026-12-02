@@ -970,7 +970,7 @@
       if (h.wantToStart.length) {
         out.push({id: 'want', title: tr('Want to Start'), items: h.wantToStart.map(function (w) {
           return {draw: function (n) { posterItem(w, n); }, hero: heroOf(w, tr('Want to Start')), run: function () { openTitle(w); },
-            hold: kindOf(w) === 'movie' ? w : null};
+            hold: w};
         })});
       }
       if (h.movies.length) {
@@ -2629,7 +2629,7 @@
 
   /** The page's button: a movie or the next episode, marked watched. */
   function markTitle() {
-    var it = page.item, next = nextOf(it);
+    var it = page.item, next = markableNext(it);
     if (kindOf(it) === 'movie') markItem(it, it.status || null);
     else if (next) markItem(merged(it, {episodeId: next.episodeId, seasonNumber: next.seasonNumber, episodeNumber: next.episodeNumber}), null);
   }
@@ -2681,6 +2681,12 @@
   function nextOf(it) {
     var n = it.nextEpisode;
     return n && it.status === 'watching' ? n : null;
+  }
+
+  /** The episode the page's button marks: as nextOf, but a followed show not started yet has S1E1 too (AUG-1884). */
+  function markableNext(it) {
+    var n = it.nextEpisode;
+    return n && n.released !== false && (it.status === 'watching' || it.status === 'watchlist') ? n : null;
   }
 
   function renderPage() {
@@ -2779,7 +2785,8 @@
     if (app) button(trf('Watch on {app}', {app: app.title}), function () { launchItem(it); }, true);
     if (!page.loading && !page.note) {
       if (kindOf(it) !== 'movie') {
-        if (next && next.released !== false) button(trf('Mark {episode} as Watched', {episode: ep(next)}), markTitle);
+        var mark = markableNext(it);
+        if (mark) button(trf('Mark {episode} as Watched', {episode: ep(mark)}), markTitle);
       } else if (it.status === 'watched') {
         button(tr('status|Watched') + ' ✓', pressWatched);
       } else if (!it.releaseDate || it.releaseDate <= isoDay(Date.now())) {
