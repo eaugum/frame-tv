@@ -176,7 +176,7 @@ var Prefs = (function () {
     youtubePlaylist: function () { return Settings.get('youtubePlaylist'); },
     /** Idle minutes before the screensaver, or 0 for never. */
     saverMinutes: function () { return Settings.get('saverMinutes'); },
-    /** Minutes between the screensaver's pictures, ours and Frame Art's. */
+    /** Minutes between the pictures of our own screensaver; with Frame Art its interval decides. */
     saverEvery: function () { return Settings.get('saverEvery'); },
     set: function (name, value) {
       if (SETTINGS.indexOf(name) >= 0) Settings.set(name, value);

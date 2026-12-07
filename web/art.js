@@ -256,11 +256,11 @@ var Art = (function () {
     next: function (done) { act('/next?art_mode=1', done); },
     /** Art Mode, with the picture it has. done(ok). */
     artMode: function (done) { act('/artmode', done); },
-    /** The screensaver started: the add-on puts the TV in Art Mode, a new picture every `minutes`. done(ok); without
-     * it, Frame TV shows its own. */
-    saver: function (minutes, done) {
+    /** The screensaver started: the add-on puts the TV in Art Mode, a new picture at its own interval. done(ok);
+     * without it, Frame TV shows its own. */
+    saver: function (done) {
       if (!ON || SAMPLE || !URL || busy) { done(false); return; }
-      request('POST', '/saver?minutes=' + minutes, 60000, function (o, ok) {
+      request('POST', '/saver', 60000, function (o, ok) {
         if (ok) { status = o; changed(); }
         done(ok);
       });

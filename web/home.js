@@ -3139,10 +3139,13 @@
   PAGES.saver = function () {
     var mins = Prefs.saverMinutes(), every = Prefs.saverEvery();
     var rows = [
-      {label: tr('Screensaver'), value: saverValue(), step: function (d) { cycle('saverMinutes', [0, 5, 10, 15, 30, 60], mins, d); }},
-      {label: tr('New screensaver picture every'), value: trf('{m}m', {m: every}),
-        step: function (d) { cycle('saverEvery', [1, 2, 5, 10, 15, 30, 60], every, d); }}
+      {label: tr('Screensaver'), value: saverValue(), step: function (d) { cycle('saverMinutes', [0, 5, 10, 15, 30, 60], mins, d); }}
     ];
+    // With Frame Art its interval changes the picture, so there's one setting for it, in Home Assistant.
+    if (!Art.enabled()) {
+      rows.push({label: tr('New screensaver picture every'), value: trf('{m}m', {m: every}),
+        step: function (d) { cycle('saverEvery', [1, 2, 5, 10, 15, 30, 60], every, d); }});
+    }
     if (Art.enabled()) {
       rows.push({label: tr('Art Mode now'), value: '›', step: function (d) { if (d >= 0) artDo(Art.artMode, tr('Art Mode…')); }});
       rows.push({label: tr('New picture in Art Mode'), value: '›',
@@ -4226,7 +4229,7 @@
     artAsked = true;
     artLog('saver_start', 'the screensaver: asking Frame Art for Art Mode');
     try {
-      Art.saver(Prefs.saverEvery(), function (ok) {
+      Art.saver(function (ok) {
         if (!ok) artLog('saver_failed', "Frame Art didn't answer: Frame TV's own screensaver");
         if (!ok && artAsked && !saverOn) showSaver();
       });

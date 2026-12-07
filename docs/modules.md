@@ -267,7 +267,7 @@ These are picked on the TV. "Upload config" fills them in, so you rarely need to
 | `hide_apps` | Apps left out of Home and All Apps | The gear → Apps |
 | `home_assistant_scenes`, `_lights`, `_covers`, `_power`, `_laundry`, `_guest_wifi` | Home Assistant's entities | The gear → Connections → Home Assistant; see [home-assistant.md](home-assistant.md#what-the-tab-shows) |
 | `saver_minutes` | Idle minutes before the screensaver: 0 is never, empty is 15 | The gear → Screensaver and Art Mode |
-| `saver_every` | Minutes between its pictures, at least 1; empty is 5 | The gear → Screensaver and Art Mode |
+| `saver_every` | Minutes between the pictures of Frame TV's own screensaver, at least 1; empty is 5. With Frame Art its interval decides instead | The gear → Screensaver and Art Mode, without Frame Art |
 | `youtube_playlist` | See [YouTube](#youtube) | The gear → Connections → YouTube |
 
 ## Installing
