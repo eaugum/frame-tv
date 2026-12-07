@@ -4305,10 +4305,23 @@
   }
 
   function poke() {
+    var was = away();
     idleAt = Date.now();
     artAsked = false;
+    if (was) safely(Stasera.refresh);   // back on screen: Stasera's answer again if it's 5 min old
     if (saverOn) { hideSaver(); return true; }
     return false;
+  }
+
+  // When Frame Art last said the TV is in Art Mode; a key pressed after that means it's on screen again.
+  var artModeAt = 0;
+
+  /**
+   * Frame TV isn't on screen: hidden, our screensaver, or Art Mode (asked by the screensaver or by Frame Art's
+   * schedule). Stasera isn't asked then: each answer costs a database read there (AUG-1917).
+   */
+  function away() {
+    return document.hidden || saverOn || artModeAt > idleAt;
   }
 
   // MARK: - Keys
@@ -4505,7 +4518,8 @@
    * so the modules are asked even when it throws (the 30 s loop runs all of it through safely()).
    */
   function refresh() {
-    [Stasera.refresh, GitHub.refresh, YouTube.refresh, Spotify.refresh].forEach(safely);
+    if (!away()) safely(Stasera.refresh);
+    [GitHub.refresh, YouTube.refresh, Spotify.refresh].forEach(safely);
     Data.refresh();
   }
 
@@ -4540,6 +4554,11 @@
 
   var lastArt = '';
   Art.onChange(function () {
+    safely(function () {
+      var was = away();
+      artModeAt = is(Art, 'inArtMode') ? Date.now() : 0;
+      if (was && !away()) Stasera.refresh();   // out of Art Mode
+    });
     safely(function () {
       var key = [Art.showing(), Art.minutes(), Art.mode(), Art.category()].join(':');
       if (key === lastArt) return;

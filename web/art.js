@@ -248,6 +248,8 @@ var Art = (function () {
     mode: function () { return text('mode') || 'shuffle'; },
     category: function () { return text('category'); },
     busy: function () { return busy; },
+    /** True while the add-on last saw the TV in Art Mode: Frame TV isn't on screen then. */
+    inArtMode: function () { return !!(status && status.tv && status.tv.art_mode === true); },
     /** False when the screensaver is switched off in Home Assistant (switch.frame_art_screensaver). */
     saverAllowed: function () {
       return !(status && status.settings && typeof status.settings === 'object' && status.settings.screensaver === false);

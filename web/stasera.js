@@ -557,11 +557,13 @@ var Stasera = (function () {
     name: function () { return name; },
     /**
      * Hjem's greeting from Stasera, finished in the TV's language ('Ada Lovelace, oppe sent?'), or '': not linked,
-     * an older Stasera, an answer in another language than the TV's now, or the last answer is over an hour old.
+     * an older Stasera, an answer in another language than the TV's now, or the last answer is from another hour
+     * (after the screensaver, until the new one comes).
      */
     greeting: function () {
       var t = Date.now();
-      return ON && token && hello && hello.lang === lang() && t - hello.at < 3600000 && t >= hello.at ? hello.text : '';
+      return ON && token && hello && hello.lang === lang() && t - hello.at < 3600000 && t >= hello.at &&
+          new Date(hello.at).getHours() === new Date(t).getHours() ? hello.text : '';
     },
     onChange: function (fn) { listeners.push(fn); },
     refresh: refresh,
