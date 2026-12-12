@@ -3,7 +3,8 @@
 Optional. `tools/root/` uses temporary root on the TV ([frame-privacy](https://github.com/OsloSwede88/frame-privacy)
 and its quiet-tizen tools) to turn off Samsung's tracking and to make the remote's Home button open Frame TV. Tested on
 one 2022 Frame (TQ50LS03B, Tizen 6.5, EU firmware 1720.7, build 20260225); other models and firmware may differ, and
-the script stops unless the TV reports exactly the build in `root.local.env`.
+the script stops unless the TV reports exactly the build in `root.local.env`. Firmware 1722.1 closed the way to root:
+`check` stops with "package-name shell execution was not confirmed" (AUG-1948).
 
 ## What it changes
 
@@ -70,8 +71,16 @@ again and changes only what isn't done, so after a restart it puts step C back a
   records each service's state in `masked.txt` next to `original.txt` before it masks it, and Undo starts only the
   ones that were running.
 - Undo before uninstalling Frame TV, or Home points at an app that's gone.
-- Undoing needs root too. A firmware update can reset some of this, or close the way to root: keep the TV off
-  automatic updates while it's applied, and run Status after any update.
+- Undoing needs root too. A firmware update can reset some of this, or close the way to root (1722.1 did, on the
+  tested TV). Before Apply, block updates in two places:
+  - **On the router:** block `ospserver.net` (Samsung's firmware server; apps keep updating) for the TV, as in
+    frame-privacy's `docs/router.md` ("Pin the firmware"). Check that the rule's source is this TV's MAC address,
+    not just a device name. `tools/root/root.sh dns` checks the privacy list but not this domain; check it with
+    `tools/root/root.sh exec --command 'nslookup fota-cloud-dn.ospserver.net'`, which should give the router's block
+    address.
+  - **On the TV:** Settings → Support → Software Update → Auto Update off.
+
+  Run Status after any update.
 - Root sessions are short-lived: nothing keeps running on the TV afterwards.
 - Home is read and set by `Probe.dll`, which root runs with the TV's .NET. Apply and Undo copy it, with its
   runtimeconfig, from SDB's upload folder into `/opt/usr/share/frame-tv-root` (700, files 600) only when the
